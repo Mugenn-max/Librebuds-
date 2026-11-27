@@ -189,5 +189,45 @@ class Ep10ProtocolTest {
         assertArrayEquals(bytes(0xba, 0x74, 0xba, 0x43, 1, 0xba, 0x42), output.toByteArray())
     }
 
+    @Test
+    fun discardsStartupReportsBeforeQueryingTheCurrentSettings() {
+        val output = ByteArrayOutputStream()
+        val replies = bytes(
+            0xaa, 2, 100, 0, 100, 1,
+            0xaa, 0x33, 0, 0xff,
+            0xaa, 0x27, 100, 0,
+            0xaa, 0x42, 0,
+            0xaa, 0x74, 0,
+            0xaa, 0x30, 1,
+            0xaa, 0x80, 0, 0, 0, 0, 0, 0, 0,
+            0xaa, 0x30, 10,
+            0xaa, 0x42, 2,
+            0xaa, 0x74, 1,
+        )
+        val protocol = Ep10Protocol(replies.inputStream(), output)
+        assertEquals(100, protocol.readSettings {}.case)
+        assertEquals(10, protocol.readEqualizer())
+        assertEquals(SpatialMode.CINEMA, protocol.readSpatial())
+        assertEquals(true, protocol.readLdac())
+        assertArrayEquals(bytes(0xba, 2, 0xba, 0x33, 0xba, 1, 0xba, 0x30, 0xba, 0x42, 0xba, 0x74),
+            output.toByteArray())
+    }
+
+    @Test
+    fun ldacWriteIsAcknowledgedSeparatelyFromReadbackOnTheNewConnection() {
+        listOf(false, true).forEach { desired ->
+            val value = if (desired) 1 else 0
+            val output = ByteArrayOutputStream()
+            val before = Ep10Protocol(bytes(0xaa, 0x74, 1 - value, 0xaa, 0x75, 1).inputStream(), output)
+            assertEquals(true, before.requestLdac(desired))
+            assertArrayEquals(bytes(0xba, 0x74, 0xba, 0x75, value), output.toByteArray())
+
+            val afterOutput = ByteArrayOutputStream()
+            val after = Ep10Protocol(bytes(0xaa, 0x74, value).inputStream(), afterOutput)
+            assertEquals(desired, after.readLdac())
+            assertArrayEquals(bytes(0xba, 0x74), afterOutput.toByteArray())
+        }
+    }
+
     private fun bytes(vararg values: Int): ByteArray = ByteArray(values.size) { values[it].toByte() }
 }

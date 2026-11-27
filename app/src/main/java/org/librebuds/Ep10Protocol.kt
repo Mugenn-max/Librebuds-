@@ -23,6 +23,8 @@ internal class Ep10Protocol(
     private val input: InputStream,
     private val output: OutputStream,
 ) : DeviceProtocol {
+    private var startupPending = false
+
     override fun readSettings(publish: (EarbudSettings) -> Unit): EarbudSettings {
         var settings = EarbudSettings()
         request(0x02)
@@ -31,6 +33,7 @@ internal class Ep10Protocol(
         while (!settings.complete || !receivedNoise) {
             val opcode = readHeader()
             val payload = readPayload(opcode)
+            if (opcode == 0x80) startupPending = false
             val updated = applyReply(settings, opcode, payload)
             if (settings != updated) {
                 settings = updated
@@ -42,7 +45,10 @@ internal class Ep10Protocol(
             }
             if (opcode == 0x33 && requestedNoise && !receivedNoise && payload[0] in 0..2) {
                 receivedNoise = true
-                if (settings.case == null) request(0x01) // Request the startup state dump.
+                if (settings.case == null) {
+                    startupPending = true
+                    request(0x01) // Request the startup state dump.
+                }
             }
         }
         return settings
@@ -62,6 +68,7 @@ internal class Ep10Protocol(
     }
 
     override fun readEqualizer(): Int {
+        finishStartup()
         request(0x30)
         return awaitReply { opcode, payload -> if (opcode == 0x30) payload[0] else null }
     }
@@ -84,6 +91,7 @@ internal class Ep10Protocol(
     }
 
     override fun readSpatial(): SpatialMode {
+        finishStartup()
         request(0x42)
         return awaitReply { opcode, payload ->
             if (opcode == 0x42) {
@@ -98,10 +106,27 @@ internal class Ep10Protocol(
     }
 
     override fun readLdac(): Boolean {
+        finishStartup()
         request(0x74)
         return awaitReply { opcode, payload ->
             if (opcode == 0x74 && payload[0] in 0..1) payload[0] == 1 else null
         }
+    }
+
+    override fun requestLdac(enabled: Boolean): Boolean {
+        readLdac()
+        request(0x75, if (enabled) 1 else 0)
+        return awaitReply { opcode, payload ->
+            if (opcode == 0x75) payload[0] == 1 else null
+        }
+    }
+
+    // AA80 ends the observed BA01 startup burst. Consume the unsolicited settings
+    // before sending queries whose replies use the same opcodes.
+    private fun finishStartup() {
+        if (!startupPending) return
+        awaitReply { opcode, _ -> if (opcode == 0x80) Unit else null }
+        startupPending = false
     }
 
     override fun setSpatial(mode: SpatialMode): SpatialChange {
@@ -153,7 +178,7 @@ internal class Ep10Protocol(
         0x19 -> IntArray(5) { readByte() }
         0x21 -> IntArray(3) { readByte() }
         0x27, 0x33 -> IntArray(2) { readByte() }
-        0x23, 0x30, 0x31, 0x34, 0x36, 0x42, 0x43, 0x74, 0x8b -> intArrayOf(readByte())
+        0x23, 0x30, 0x31, 0x34, 0x36, 0x42, 0x43, 0x74, 0x75, 0x8b -> intArrayOf(readByte())
         0x80 -> IntArray(7) { readByte() }
         0x91 -> {
             val flag = readByte()

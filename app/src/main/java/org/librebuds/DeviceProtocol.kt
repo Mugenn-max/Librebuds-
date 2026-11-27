@@ -7,6 +7,7 @@ internal interface DeviceProtocol {
     fun setEqualizer(preset: EqPreset): EqChange
     fun readSpatial(): SpatialMode
     fun readLdac(): Boolean
+    fun requestLdac(enabled: Boolean): Boolean
     fun setSpatial(mode: SpatialMode): SpatialChange
 }
 

@@ -28,6 +28,8 @@ class MainActivity : Activity() {
     private var equalizerIndex: Int? = null
     private var spatialMode: SpatialMode? = null
     private var ldacEnabled: Boolean? = null
+
+    private data class LdacVerification(val requested: Boolean, val acknowledged: Boolean)
     private var refreshOnResume = false
     private lateinit var panel: LinearLayout
     private lateinit var devices: LinearLayout
@@ -151,6 +153,9 @@ class MainActivity : Activity() {
                     profile.spatialModes.forEach { mode ->
                         button(mode.label) { runOperation(device, profile, spatial = mode) }
                     }
+                    heading("LDAC")
+                    button("Enable LDAC") { runOperation(device, profile, ldac = true) }
+                    button("Disable LDAC") { runOperation(device, profile, ldac = false) }
                 }
                 if (profile.eqPresets.isNotEmpty()) {
                     heading("Equalizer presets")
@@ -187,6 +192,7 @@ class MainActivity : Activity() {
     private fun runOperation(
         device: BluetoothDevice, profile: DeviceProfile, setting: NoiseSetting? = null,
         preset: EqPreset? = null, spatial: SpatialMode? = null,
+        ldac: Boolean? = null, verifyLdac: LdacVerification? = null,
     ) {
         cancelConnection()
         val link = try {
@@ -202,8 +208,9 @@ class MainActivity : Activity() {
         }
         selected = device to profile
         val changeLabel = setting?.label ?: preset?.label ?: spatial?.let { "Spatial audio · ${it.label}" }
+            ?: if (ldac != null || verifyLdac != null) "LDAC" else null
         if (changeLabel == null || preset != null) equalizerIndex = null
-        if (changeLabel == null || spatial != null) {
+        if (changeLabel == null || spatial != null || ldac != null) {
             spatialMode = null
             ldacEnabled = null
         }
@@ -236,7 +243,39 @@ class MainActivity : Activity() {
             val message = try {
                 link.connect()
                 val protocol = link.protocol(profile)
-                if (spatial != null) {
+                if (ldac != null) {
+                    val acknowledged = protocol.requestLdac(ldac)
+                    try {
+                        link.close()
+                    } catch (_: IOException) {
+                        // The earbuds may already have closed the link.
+                    }
+                    handler.post {
+                        if (connection === link) {
+                            status.text = "Reconnecting to verify LDAC…"
+                            handler.postDelayed({
+                                if (connection === link) {
+                                    runOperation(device, profile,
+                                        verifyLdac = LdacVerification(ldac, acknowledged))
+                                }
+                            }, 1_500)
+                        }
+                    }
+                    return@thread
+                } else if (verifyLdac != null) {
+                    val reported = protocol.readLdac()
+                    handler.post {
+                        if (connection === link) {
+                            ldacEnabled = reported
+                            displaySettings(snapshot)
+                        }
+                    }
+                    when {
+                        !verifyLdac.acknowledged -> "The earbuds rejected the LDAC change."
+                        reported != verifyLdac.requested -> "The earbuds reported a different LDAC setting."
+                        else -> if (reported) "Verified LDAC on." else "Verified LDAC off."
+                    }
+                } else if (spatial != null) {
                     val result = protocol.setSpatial(spatial)
                     handler.post {
                         if (connection === link) {
@@ -247,7 +286,7 @@ class MainActivity : Activity() {
                     }
                     when {
                         result.outcome == SpatialOutcome.BLOCKED_BY_LDAC ->
-                            "Turn off LDAC in the Baseus app to select Music or Cinema."
+                            "Turn off LDAC to select Music or Cinema."
                         result.outcome == SpatialOutcome.REJECTED ->
                             "The earbuds rejected the spatial audio change."
                         result.reported != spatial -> "The earbuds reported a different spatial audio mode."
