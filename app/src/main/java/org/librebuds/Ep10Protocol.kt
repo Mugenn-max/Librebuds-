@@ -8,10 +8,10 @@ internal data class EarbudSettings(
     val left: Int? = null,
     val right: Int? = null,
     val case: Int? = null,
-    val noiseMode: NoiseMode? = null,
+    val noise: NoiseState? = null,
 ) {
     val complete: Boolean
-        get() = left != null && right != null && case != null && noiseMode != null
+        get() = left != null && right != null && case != null && noise != null
 }
 
 internal enum class NoiseMode(val label: String) {
@@ -22,8 +22,8 @@ internal enum class NoiseMode(val label: String) {
 internal class Ep10Protocol(
     private val input: InputStream,
     private val output: OutputStream,
-) {
-    fun readSettings(publish: (EarbudSettings) -> Unit): EarbudSettings {
+) : DeviceProtocol {
+    override fun readSettings(publish: (EarbudSettings) -> Unit): EarbudSettings {
         var settings = EarbudSettings()
         request(0x02)
         var requestedNoise = false
@@ -48,8 +48,38 @@ internal class Ep10Protocol(
         return settings
     }
 
-    private fun request(opcode: Int) {
-        output.write(byteArrayOf(0xba.toByte(), opcode.toByte()))
+    override fun setNoise(setting: NoiseSetting): NoiseChange {
+        queryNoise() // Confirm this endpoint responds before sending a setting change.
+        val target = setting.state
+        val mode = when (target.mode) {
+            NoiseMode.NORMAL -> 0
+            NoiseMode.ANC -> 1
+            NoiseMode.TRANSPARENCY -> 2
+        }
+        request(0x34, mode, target.ancParameter ?: 0xff)
+        val acknowledged = awaitReply { opcode, payload -> if (opcode == 0x34) payload[0] else null }
+        return NoiseChange(queryNoise(), accepted = acknowledged == 1)
+    }
+
+    private fun queryNoise(): NoiseState {
+        request(0x33)
+        return awaitReply { opcode, payload -> if (opcode == 0x33) decodeNoise(payload) else null }
+    }
+
+    private fun <T : Any> awaitReply(decode: (Int, IntArray) -> T?): T {
+        while (true) {
+            val opcode = readHeader()
+            val payload = readPayload(opcode)
+            decode(opcode, payload)?.let { return it }
+        }
+    }
+
+    private fun request(opcode: Int, vararg payload: Int) {
+        val frame = ByteArray(2 + payload.size)
+        frame[0] = 0xba.toByte()
+        frame[1] = opcode.toByte()
+        payload.forEachIndexed { index, value -> frame[index + 2] = value.toByte() }
+        output.write(frame)
         output.flush()
     }
 
@@ -63,7 +93,7 @@ internal class Ep10Protocol(
         0x19 -> IntArray(5) { readByte() }
         0x21 -> IntArray(3) { readByte() }
         0x27, 0x33 -> IntArray(2) { readByte() }
-        0x23, 0x30, 0x36, 0x42, 0x74, 0x8b -> intArrayOf(readByte())
+        0x23, 0x30, 0x34, 0x36, 0x42, 0x74, 0x8b -> intArrayOf(readByte())
         0x80 -> IntArray(7) { readByte() }
         0x91 -> {
             val flag = readByte()
@@ -87,16 +117,15 @@ internal class Ep10Protocol(
             settings.copy(case = payload[0])
         } else settings
 
-        0x33 -> {
-            val mode = when (payload[0]) {
-                0 -> NoiseMode.NORMAL
-                1 -> NoiseMode.ANC
-                2 -> NoiseMode.TRANSPARENCY
-                else -> null
-            }
-            if (mode == null) settings else settings.copy(noiseMode = mode)
-        }
+        0x33 -> decodeNoise(payload)?.let { settings.copy(noise = it) } ?: settings
 
         else -> settings
+    }
+
+    private fun decodeNoise(payload: IntArray): NoiseState? = when (payload[0]) {
+        0 -> NoiseState(NoiseMode.NORMAL)
+        1 -> NoiseState(NoiseMode.ANC, payload[1])
+        2 -> NoiseState(NoiseMode.TRANSPARENCY)
+        else -> null
     }
 }

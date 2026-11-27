@@ -23,6 +23,9 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var connection: RfcommConnection? = null
     private var timeout: Runnable? = null
+    private var selected: Pair<BluetoothDevice, DeviceProfile>? = null
+    private var snapshot = EarbudSettings()
+    private var refreshOnResume = false
     private lateinit var panel: LinearLayout
     private lateinit var devices: LinearLayout
     private lateinit var status: TextView
@@ -76,10 +79,18 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        renderDevices()
+        if (refreshOnResume) {
+            refreshOnResume = false
+            selected?.let { (device, profile) ->
+                runOperation(device, profile)
+                return
+            }
+        }
+        if (connection == null) renderDevices()
     }
 
     override fun onStop() {
+        refreshOnResume = selected != null
         cancelConnection()
         super.onStop()
     }
@@ -126,16 +137,40 @@ class MainActivity : Activity() {
                     listedByProfile[profile] = number
                     "${profile.displayName} ($number)"
                 }
-                button(label) { checkConnection(device, profile.endpoint) }
+                button(if (selected == (device to profile)) "Refresh settings" else label) {
+                    runOperation(device, profile)
+                }
+            }
+            selected?.takeIf { it in matches }?.let { (device, profile) ->
+                addNoiseControls(device, profile)
             }
         }
         button("Refresh paired devices") { renderDevices() }
     }
 
-    private fun checkConnection(device: BluetoothDevice, endpoint: Endpoint) {
+    private fun addNoiseControls(device: BluetoothDevice, profile: DeviceProfile) {
+        profile.noiseSettings.filter { it.state.mode != NoiseMode.ANC }.forEach { setting ->
+            button(setting.label) { runOperation(device, profile, setting) }
+        }
+        if (profile.noiseSettings.any { it.state.mode == NoiseMode.ANC }) {
+            devices.addView(TextView(this).apply {
+                text = "Noise cancellation"
+                isAccessibilityHeading = true
+                textSize = 18f
+                setPadding(0, dp(12), 0, 0)
+            })
+            profile.noiseSettings.filter { it.state.mode == NoiseMode.ANC }.forEach { setting ->
+                button(setting.label) { runOperation(device, profile, setting) }
+            }
+        }
+    }
+
+    private fun runOperation(
+        device: BluetoothDevice, profile: DeviceProfile, setting: NoiseSetting? = null,
+    ) {
         cancelConnection()
         val link = try {
-            when (endpoint) {
+            when (val endpoint = profile.endpoint) {
                 is Endpoint.Rfcomm -> RfcommConnection(device, endpoint)
             }
         } catch (_: IOException) {
@@ -145,31 +180,57 @@ class MainActivity : Activity() {
             renderDevices()
             return
         }
-        readback.text = ""
+        selected = device to profile
+        displaySettings(if (setting == null) EarbudSettings() else snapshot.copy(noise = null))
         connection = link
         devices.removeAllViews()
-        status.text = "Connecting and reading earbud settings…"
+        status.text = if (setting == null) "Connecting and reading earbud settings…"
+            else "Applying and verifying ${setting.label}…"
         button("Cancel") {
             cancelConnection()
             renderDevices()
-            status.text = "Settings read canceled."
+            status.text = if (setting == null) "Settings read canceled."
+                else "Canceled. Refresh to check the setting on the earbuds."
         }
         val deadline = Runnable {
-            finishCheck(link, "Read timed out. Make sure the earbuds are awake and nearby.")
+            val message = if (setting == null) {
+                "Read timed out. Make sure the earbuds are awake and nearby."
+            } else {
+                "The change could not be verified. Refresh to check the setting on the earbuds."
+            }
+            finishCheck(link, message)
         }
         timeout = deadline
         handler.postDelayed(deadline, 12_000)
         thread(name = "librebuds-rfcomm") {
             val message = try {
                 link.connect()
-                link.readSettings { snapshot ->
+                val protocol = link.protocol(profile)
+                if (setting == null) {
+                    protocol.readSettings { settings ->
+                        handler.post {
+                            if (connection === link) displaySettings(settings)
+                        }
+                    }
+                    "Settings read from the earbuds."
+                } else {
+                    val result = protocol.setNoise(setting)
                     handler.post {
-                        if (connection === link) displaySettings(snapshot)
+                        if (connection === link) displaySettings(snapshot.copy(noise = result.reported))
+                    }
+                    when {
+                        !result.accepted -> "The earbuds rejected the change. Current setting shown below."
+                        result.reported != setting.state ->
+                            "The earbuds reported a different setting. Current setting shown below."
+                        else -> "Verified on the earbuds: ${setting.label}."
                     }
                 }
-                "Settings read from the earbuds."
             } catch (_: IOException) {
-                "The Bluetooth connection or settings read failed. Close the Baseus app and try again."
+                if (setting == null) {
+                    "The Bluetooth connection or settings read failed. Close the Baseus app and try again."
+                } else {
+                    "The change could not be verified. Refresh to check the setting on the earbuds."
+                }
             } catch (_: SecurityException) {
                 "Bluetooth permission was unavailable."
             }
@@ -177,14 +238,16 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun displaySettings(snapshot: EarbudSettings) {
+    private fun displaySettings(settings: EarbudSettings) {
+        snapshot = settings
         val unavailable = "Unavailable"
         fun battery(percent: Int?) = percent?.let { "$it%" } ?: unavailable
         readback.text = listOf(
+            "Last reported by the earbuds",
             "Left battery  ${battery(snapshot.left)}",
             "Right battery  ${battery(snapshot.right)}",
             "Case battery  ${battery(snapshot.case)}",
-            "Noise mode  ${snapshot.noiseMode?.label ?: unavailable}",
+            "Noise mode  ${snapshot.noise?.label ?: unavailable}",
         ).joinToString("\n")
     }
 

@@ -7,9 +7,15 @@ was confirmed on firmware V1.2.23. The owner verified installation,
 connection, all three batteries at 100%, and all three noise modes.
 Lower battery percentages still need hardware verification.
 
+The noise-control build adds Normal, Transparency, and ANC selection through
+Adaptive, Indoor, Outdoor, Commuting, or Custom levels 1–5. It reads the
+setting back after the earbuds acknowledge a change and reports a rejection
+or a mismatch. These writes still need a hardware test with LibreBuds.
+
 Pair your earbuds in Android Settings, close the Baseus app, then open
 LibreBuds and select the paired EP10 Pro. The app closes the connection
-after the read. It follows Android's light or dark theme and has no
+after each read or change. Select **Refresh settings** to read again. The
+app also refreshes when returning from the background. It follows Android's light or dark theme and has no
 internet permission, accounts, telemetry or background service.
 
 ## Build

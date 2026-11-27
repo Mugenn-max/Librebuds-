@@ -10,8 +10,8 @@ internal class RfcommConnection(device: BluetoothDevice, endpoint: Endpoint.Rfco
 
     fun connect() = socket.connect()
 
-    fun readSettings(publish: (EarbudSettings) -> Unit): EarbudSettings =
-        Ep10Protocol(socket.inputStream, socket.outputStream).readSettings(publish)
+    fun protocol(profile: DeviceProfile): DeviceProtocol =
+        profile.protocol(socket.inputStream, socket.outputStream)
 
     override fun close() = socket.close()
 }

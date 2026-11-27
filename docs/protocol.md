@@ -69,7 +69,9 @@ material. Preserve copyright and permission notices if importing MIT-licensed co
 
 Capture confirmation records what the official app and earbuds exchanged.
 Hardware testing records what LibreBuds has demonstrated on a physical unit.
-Only the battery query, ANC query and startup state request are sent by the app.
+Battery and startup reads use the hardware-verified path. The app sends the
+noise write only after the user chooses a setting and the device answers a
+noise query on that socket.
 
 | Feature | Reference-derived expectation | Capture-confirmed on EP10 Pro V1.2.23 | LibreBuds hardware-tested |
 | --- | --- | --- | --- |
@@ -79,7 +81,7 @@ Only the battery query, ANC query and startup state request are sent by the app.
 | Current noise mode | B4S predicts `BA 33` / `AA 33` and documents a longer payload in parts of its implementation. | `BA 33` → four-byte `AA 33 mode parameter`: normal `00 FF`, ANC `01 xx`, transparency `02 FF`. All three captures. | Normal, ANC and Transparency individually confirmed. |
 | ANC changes and profiles | B4S documents `BA 34 mode parameter` and parameters `65`–`68` plus custom levels 1–5. | Observed custom levels and four environment selectors. `AA 34 01` is success followed by separate `AA 33` readback. Captures include `AA 34 0B` rejection. The exact UI action chronology is unavailable. | Pending |
 | LDAC | B4S predicts `BA 74` query and `BA 75 00/01` change. | `AA 74 00/01` and `AA 75 01` observed, including both requested values in captures 2 and 3. Codec restrictions still need an isolated test. | Pending |
-| Spatial audio and EQ | B4S interprets `AA 42` as spatial state. baseus-desktop maps it to EQ on BP1 Pro. | Capture 2 has independent `BA 42` / `AA 42` and `BA 30` / `AA 30` exchanges plus `BA 31` custom traffic. Exact preset and mode labels need an isolated test. | Pending |
+| Spatial audio and EQ | B4S interprets `AA 42` as spatial state. baseus-desktop maps it to EQ on BP1 Pro. | Capture 2 has independent `BA 42` / `AA 42` and `BA 30` / `AA 30` exchanges. `BA 31` writes carried indices 00, 01, 03, 07–0A and six or seven filter tuples. `AA 31 01` acknowledged the writes, and a later `AA 30 0A` reported the last index. Exact preset labels, the remaining preset payload, and independent readback of custom filter values are unresolved. | Pending |
 | Gestures | B4S's experimental EP10 Pro catalog selects legacy. | `AA 8B 01` advertises v2, and captures 2 and 3 contain v2 exchanges. Full mappings remain unresolved. | Pending |
 | Find Device | B4S predicts `BA 10` with side and start/stop payload. | Capture 3 contains `BA 10` / `AA 10` exchanges. Physical effects and side mapping await validation. | Pending |
 | Dynamic Sound, Bass Boost and Dynamic Balance | Reference family has a bass state opcode, with incomplete EP10 Pro coverage. | Settings cannot yet be assigned reliably from these captures. | Pending |
@@ -87,6 +89,27 @@ Only the battery query, ANC query and startup state request are sent by the app.
 The shared BP1 Pro and EP10 Pro command families support further comparison.
 Transport, framing, payload and feature behavior still need per-model validation
 before sharing a runtime profile.
+
+## Noise-control writes
+
+| Setting | Captured write | Matching state payload after `BA 33` |
+| --- | --- | --- |
+| Normal | `BA 34 00 FF` | `00 FF` |
+| Transparency | `BA 34 02 FF` | `02 FF` |
+| ANC Adaptive | `BA 34 01 68` | `01 68` |
+| ANC Indoor | `BA 34 01 66` | `01 66` |
+| ANC Outdoor | `BA 34 01 67` | `01 67` |
+| ANC Commuting | `BA 34 01 65` | `01 65` |
+| ANC Custom 1–5 | `BA 34 01 01` through `BA 34 01 05` | `01 01` through `01 05` |
+
+The label mapping follows B4S's `NoiseReduceDataModel.f` mapping. The values
+were seen on the EP10 Pro in the captures. Adaptive had one observed success
+and three `AA 34 0B` rejections. The captures alone do not establish the
+cause of that rejection. LibreBuds queries `BA 33` after either a success
+or a rejection and shows the reported state. A missing reply or transport
+failure leaves the write outcome unverified. Writes are never retried
+automatically. The current build's writes and profile labels await an
+on-device run.
 
 ## Capture review
 
