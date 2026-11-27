@@ -17,6 +17,10 @@ on EP10 Pro V1.2.23. The owner also verified all three spatial modes with LDAC o
 Cinema persistence, LDAC detection, and the app’s spatial guard. LDAC switching
 and first-connect readback also passed the owner’s hardware test.
 
+The gesture test build reads both earbuds and verifies edits for a limited
+set of captured assignments. See the [targeted capture guide](docs/targeted-captures.md)
+for evidence needed by the remaining features.
+
 Pair your earbuds in Android Settings, close the Baseus app, then open
 LibreBuds and select the paired EP10 Pro. The app closes the connection
 after each read or change. Select **Refresh settings** to read again. The

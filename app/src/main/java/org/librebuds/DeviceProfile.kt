@@ -12,6 +12,7 @@ internal data class DeviceProfile(
     val noiseSettings: List<NoiseSetting>,
     val eqPresets: List<EqPreset> = emptyList(),
     val spatialModes: List<SpatialMode> = emptyList(),
+    val gestureChoices: Map<GestureSlot, List<GestureAction>> = emptyMap(),
 ) {
     fun matches(name: String?): Boolean =
         aliases.any { it.equals(name?.trim(), ignoreCase = true) }
@@ -29,6 +30,7 @@ internal val ep10Pro = DeviceProfile(
     noiseSettings = NoiseSetting.entries,
     eqPresets = ep10EqPresets,
     spatialModes = SpatialMode.entries,
+    gestureChoices = ep10GestureChoices,
 )
 
 internal val supportedProfiles = listOf(ep10Pro)

@@ -82,7 +82,7 @@ noise query on that socket.
 | ANC changes and profiles | B4S documents `BA 34 mode parameter` and parameters `65`–`68` plus custom levels 1–5. | Observed custom levels and four environment selectors. `AA 34 01` is success followed by separate `AA 33` readback. Captures include `AA 34 0B` rejection. The exact UI action chronology is unavailable. | Owner verified Normal, Transparency, all four ANC profiles and all five custom levels with LDAC disabled. |
 | LDAC | B4S predicts `BA 74` query and `BA 75 00/01` change. | `AA 74 00/01` and `AA 75 01` observed, including both requested values in captures 2 and 3. Codec restrictions still need an isolated test. | Owner verified LDAC detection and switching with readback after reconnect on V1.2.23. |
 | EQ presets | B4S identifies `BA 30` / `AA 30` for preset index and `BA 31` for the filter data. | Capture 2 has independent preset index and filter write exchanges. `BA 31` writes carried indices 00, 01, 03, 07–0A and six or seven filter tuples. `AA 31 01` acknowledged the writes, and a later `AA 30 0A` reported the last index. All seven preset payloads match the BP1 Pro reference byte for byte, supporting its labels. Custom filter readback remains unresolved. | Owner verified all seven presets and persistence after refresh on V1.2.23. |
-| Gestures | B4S's experimental EP10 Pro catalog selects legacy. | `AA 8B 01` advertises v2, and captures 2 and 3 contain v2 exchanges. In capture 3, `BA 8C side FF` returns the side followed by four layout/function pairs. `BA 8D side layout function` returned the two-byte payload `01 01`; a later query exposed updated assignments. Action labels and child mappings remain unresolved. | Pending |
+| Gestures | B4S's experimental EP10 Pro catalog selects legacy. | `AA 8B 01` advertises v2, and captures 2 and 3 contain v2 exchanges. In capture 3, `BA 8C side FF` returns the side followed by four layout/function pairs. `BA 8D side layout function` returned the two-byte payload `01 01`; a later query exposed updated assignments. Base action labels follow the reference mapping. Child mappings remain unresolved. | LibreBuds readback and limited edits await hardware testing. |
 | Find Device | B4S predicts `BA 10` with side and start/stop payload. | Capture 3 shows side selectors 00 and 01, each with start 01 and stop 00. All four requests returned `AA 10 01`. That reply acknowledges the request. Actual sound and stop behavior, especially after disconnect, await validation. | Pending |
 | Spatial audio | B4S maps values 00/01/02 to Normal/Music/Cinema and treats `AA 43` as status. | `BA 42` / `AA 42` read state. `BA 43 00/01/02` writes, and `AA 43 01` acknowledges success. Capture 1 shows two Music requests rejected with `0B` during an LDAC-enabled session. | Owner verified all three modes with LDAC off and Cinema persistence. With LDAC on, LibreBuds blocked Music and Cinema without sending a write. |
 | Dynamic Sound, Bass Boost and Dynamic Balance | Reference family has a bass state opcode, with incomplete EP10 Pro coverage. | Captures 2 and 3 show `BA 92` / `AA 92` and short and long `AA 91` reports. Neither the per-setting labels nor the full readback contract are established. | Pending |
@@ -154,6 +154,25 @@ The captured `BA 01` startup bursts ended with `AA 80`. Before querying EQ,
 spatial, or LDAC on that same socket, the app consumes the remainder of the
 burst. This prevents queued startup reports from satisfying those queries.
 The fix passed the regression test and the owner’s first-connect hardware retest.
+
+## Gesture v2
+
+LibreBuds waits for `AA 8B 01` before using the gesture v2 commands. It reads
+both earbuds with `BA 8C side FF` and displays all four assignments for
+each. Initial labels come from the reference action table. The APK offers
+None and Play / pause for single tap on either side. It also offers Play /
+pause and Previous track for left double and triple tap. Those are the
+observed old and new values for those slots; only the changed direction
+was captured for left double and triple tap. After writing, the app
+re-queries the same side and checks the affected slot. Unknown actions and
+assignments outside the editable set are displayed without an edit control.
+
+The Find Device captures establish start and stop acknowledgements for
+both individual sides. They do not establish a firmware timer, a
+ringing-state query, or whether a link loss stops the tone. Starting a tone
+from LibreBuds remains pending evidence that its duration can be bounded
+when Stop cannot reach the earbuds. Dynamic Sound and custom EQ need the
+targeted evidence in the [capture guide](targeted-captures.md).
 
 ## Capture review
 

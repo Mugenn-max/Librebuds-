@@ -24,6 +24,7 @@ internal class Ep10Protocol(
     private val output: OutputStream,
 ) : DeviceProtocol {
     private var startupPending = false
+    private var gestureVersion: Int? = null
 
     override fun readSettings(publish: (EarbudSettings) -> Unit): EarbudSettings {
         var settings = EarbudSettings()
@@ -146,6 +147,46 @@ internal class Ep10Protocol(
         return SpatialChange(readSpatial(), ldac, outcome)
     }
 
+    override fun readGestures(earbud: Earbud): Map<Gesture, Int> {
+        requireGestureV2()
+        request(0x8c, earbud.id, 0xff)
+        return awaitReply { opcode, payload ->
+            if (opcode == 0x8c && payload[0] == earbud.id) {
+                val assignments = payload.drop(1).chunked(2).associate { (layout, action) ->
+                    val gesture = Gesture.entries.firstOrNull { it.id == layout }
+                        ?: throw IOException("Unknown EP10 Pro gesture layout")
+                    gesture to action
+                }
+                if (assignments.size != Gesture.entries.size) {
+                    throw IOException("Incomplete EP10 Pro gesture assignments")
+                }
+                assignments
+            } else null
+        }
+    }
+
+    override fun setGesture(selection: GestureSelection): GestureChange {
+        val (slot, action) = selection
+        require(action in ep10GestureChoices[slot].orEmpty())
+        readGestures(slot.earbud)
+        request(0x8d, slot.earbud.id, slot.gesture.id, action.id)
+        val accepted = awaitReply { opcode, payload ->
+            if (opcode == 0x8d) payload.contentEquals(intArrayOf(1, 1)) else null
+        }
+        return GestureChange(readGestures(slot.earbud), accepted)
+    }
+
+    private fun requireGestureV2() {
+        if (gestureVersion == null) {
+            if (!startupPending) {
+                startupPending = true
+                request(0x01)
+            }
+            finishStartup()
+        }
+        if (gestureVersion != 1) throw IOException("EP10 Pro did not report gesture v2")
+    }
+
     private fun queryNoise(): NoiseState {
         request(0x33)
         return awaitReply { opcode, payload -> if (opcode == 0x33) decodeNoise(payload) else null }
@@ -178,8 +219,11 @@ internal class Ep10Protocol(
         0x19 -> IntArray(5) { readByte() }
         0x21 -> IntArray(3) { readByte() }
         0x27, 0x33 -> IntArray(2) { readByte() }
-        0x23, 0x30, 0x31, 0x34, 0x36, 0x42, 0x43, 0x74, 0x75, 0x8b -> intArrayOf(readByte())
+        0x23, 0x30, 0x31, 0x34, 0x36, 0x42, 0x43, 0x74, 0x75 -> intArrayOf(readByte())
         0x80 -> IntArray(7) { readByte() }
+        0x8b -> intArrayOf(readByte().also { gestureVersion = it })
+        0x8c -> IntArray(9) { readByte() }
+        0x8d -> IntArray(2) { readByte() }
         0x91 -> {
             val flag = readByte()
             if (flag == 1) intArrayOf(flag, readByte()) else intArrayOf(flag)

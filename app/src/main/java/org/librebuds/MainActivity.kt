@@ -3,6 +3,7 @@ package org.librebuds
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.pm.PackageManager
@@ -28,6 +29,7 @@ class MainActivity : Activity() {
     private var equalizerIndex: Int? = null
     private var spatialMode: SpatialMode? = null
     private var ldacEnabled: Boolean? = null
+    private val gestureAssignments = mutableMapOf<Earbud, Map<Gesture, Int>>()
 
     private data class LdacVerification(val requested: Boolean, val acknowledged: Boolean)
     private var refreshOnResume = false
@@ -96,6 +98,7 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         refreshOnResume = selected != null
+        gestureAssignments.clear()
         cancelConnection()
         super.onStop()
     }
@@ -147,6 +150,11 @@ class MainActivity : Activity() {
                 }
             }
             selected?.takeIf { it in matches }?.let { (device, profile) ->
+                if (profile.gestureChoices.isNotEmpty()) {
+                    heading("Gestures")
+                    button("Read both earbuds’ gestures") { runOperation(device, profile, readGestures = true) }
+                    addGestureControls(device, profile)
+                }
                 addNoiseControls(device, profile)
                 if (profile.spatialModes.isNotEmpty()) {
                     heading("Spatial audio")
@@ -166,6 +174,35 @@ class MainActivity : Activity() {
             }
         }
         button("Refresh paired devices") { renderDevices() }
+    }
+
+    private fun addGestureControls(device: BluetoothDevice, profile: DeviceProfile) {
+        for ((earbud, assignments) in gestureAssignments) {
+            for ((gesture, actionId) in assignments) {
+                val slot = GestureSlot(earbud, gesture)
+                val current = GestureAction.entries.firstOrNull { it.id == actionId }
+                val choices = profile.gestureChoices[slot].orEmpty()
+                val label = "${earbud.label} ${gesture.label.lowercase()}: ${current?.label ?: "Unknown action ($actionId)"}"
+                if (current != null && current in choices) {
+                    button(label) {
+                        AlertDialog.Builder(this)
+                            .setTitle("${earbud.label} ${gesture.label.lowercase()}")
+                            .setItems(choices.map { it.label }.toTypedArray()) { _, index ->
+                                if (choices[index] != current) {
+                                    runOperation(device, profile, gesture = GestureSelection(slot, choices[index]))
+                                }
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                    }
+                } else {
+                    devices.addView(TextView(this).apply {
+                        text = label
+                        setPadding(dp(8), dp(6), dp(8), dp(6))
+                    })
+                }
+            }
+        }
     }
 
     private fun addNoiseControls(device: BluetoothDevice, profile: DeviceProfile) {
@@ -193,6 +230,7 @@ class MainActivity : Activity() {
         device: BluetoothDevice, profile: DeviceProfile, setting: NoiseSetting? = null,
         preset: EqPreset? = null, spatial: SpatialMode? = null,
         ldac: Boolean? = null, verifyLdac: LdacVerification? = null,
+        readGestures: Boolean = false, gesture: GestureSelection? = null,
     ) {
         cancelConnection()
         val link = try {
@@ -206,17 +244,20 @@ class MainActivity : Activity() {
             renderDevices()
             return
         }
+        if (selected != (device to profile) || readGestures) gestureAssignments.clear()
+        gesture?.let { gestureAssignments.remove(it.slot.earbud) }
         selected = device to profile
         val changeLabel = setting?.label ?: preset?.label ?: spatial?.let { "Spatial audio · ${it.label}" }
+            ?: gesture?.let { "gesture · ${it.action.label}" }
             ?: if (ldac != null || verifyLdac != null) "LDAC" else null
-        if (changeLabel == null || preset != null) equalizerIndex = null
-        if (changeLabel == null || spatial != null || ldac != null) {
+        if ((changeLabel == null && !readGestures) || preset != null) equalizerIndex = null
+        if ((changeLabel == null && !readGestures) || spatial != null || ldac != null) {
             spatialMode = null
             ldacEnabled = null
         }
         displaySettings(when {
             setting != null -> snapshot.copy(noise = null)
-            changeLabel != null -> snapshot
+            changeLabel != null || readGestures -> snapshot
             else -> EarbudSettings()
         })
         connection = link
@@ -243,7 +284,28 @@ class MainActivity : Activity() {
             val message = try {
                 link.connect()
                 val protocol = link.protocol(profile)
-                if (ldac != null) {
+                if (gesture != null) {
+                    val result = protocol.setGesture(gesture)
+                    handler.post {
+                        if (connection === link) {
+                            gestureAssignments[gesture.slot.earbud] = result.assignments
+                        }
+                    }
+                    when {
+                        !result.acknowledged -> "The earbuds rejected the gesture change."
+                        result.assignments[gesture.slot.gesture] != gesture.action.id ->
+                            "The earbuds reported a different gesture assignment."
+                        else -> "Verified gesture: ${gesture.action.label}."
+                    }
+                } else if (readGestures) {
+                    for (earbud in Earbud.entries) {
+                        val assignments = protocol.readGestures(earbud)
+                        handler.post {
+                            if (connection === link) gestureAssignments[earbud] = assignments
+                        }
+                    }
+                    "Gesture assignments read from both earbuds."
+                } else if (ldac != null) {
                     val acknowledged = protocol.requestLdac(ldac)
                     try {
                         link.close()

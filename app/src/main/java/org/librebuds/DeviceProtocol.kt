@@ -9,6 +9,8 @@ internal interface DeviceProtocol {
     fun readLdac(): Boolean
     fun requestLdac(enabled: Boolean): Boolean
     fun setSpatial(mode: SpatialMode): SpatialChange
+    fun readGestures(earbud: Earbud): Map<Gesture, Int>
+    fun setGesture(selection: GestureSelection): GestureChange
 }
 
 internal data class NoiseChange(val reported: NoiseState, val accepted: Boolean)
