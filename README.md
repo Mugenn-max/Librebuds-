@@ -22,10 +22,20 @@ set of captured assignments. See the [targeted capture guide](docs/targeted-capt
 for evidence needed by the remaining features.
 
 Pair your earbuds in Android Settings, close the Baseus app, then open
-LibreBuds and select the paired EP10 Pro. The app closes the connection
+LibreBuds and select the paired EP10 Pro under **Device**. The app closes the connection
 after each read or change. Select **Refresh settings** to read again. The
 app also refreshes when returning from the background. It follows Android's light or dark theme and has no
 internet permission, accounts, telemetry or background service.
+
+## Navigation
+
+- **Home** shows the selected earbuds, last reported batteries and quick noise modes.
+- **Sound** groups ANC profiles, custom intensity, EQ, spatial audio and LDAC.
+- **Gestures** shows each earbud separately, with menus for editable actions.
+- **Device** manages pairing access and refresh and shows device and app information.
+
+Unavailable readings appear when the app has no reported value. Unsupported
+controls remain visible as labels where they help explain a section.
 
 ## Build
 

@@ -3,7 +3,7 @@ package org.librebuds
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
+import android.content.Intent
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.pm.PackageManager
@@ -12,10 +12,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.WindowInsets
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
+import android.provider.Settings
 import java.io.IOException
 import kotlin.concurrent.thread
 
@@ -26,6 +23,7 @@ class MainActivity : Activity() {
     private var timeout: Runnable? = null
     private var selected: Pair<BluetoothDevice, DeviceProfile>? = null
     private var snapshot = EarbudSettings()
+    private var lastAncSetting: NoiseSetting? = null
     private var equalizerIndex: Int? = null
     private var spatialMode: SpatialMode? = null
     private var ldacEnabled: Boolean? = null
@@ -33,55 +31,53 @@ class MainActivity : Activity() {
 
     private data class LdacVerification(val requested: Boolean, val acknowledged: Boolean)
     private var refreshOnResume = false
-    private lateinit var panel: LinearLayout
-    private lateinit var devices: LinearLayout
-    private lateinit var status: TextView
-    private lateinit var readback: TextView
+    private lateinit var screen: SettingsScreen
+    private var section = Section.HOME
+    private val status get() = screen.status
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(this).apply {
-            addView(panel)
-            setOnApplyWindowInsetsListener { view, insets ->
-                val edges = if (Build.VERSION.SDK_INT >= 30) {
-                    insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                } else {
-                    @Suppress("DEPRECATION")
-                    android.graphics.Insets.of(
-                        insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
-                        insets.systemWindowInsetRight, insets.systemWindowInsetBottom,
-                    )
-                }
-                view.setPadding(edges.left + dp(24), edges.top + dp(24),
-                    edges.right + dp(24), edges.bottom + dp(24))
-                insets
+        section = Section.entries.getOrNull(savedInstanceState?.getInt("section") ?: 0) ?: Section.HOME
+        screen = SettingsScreen(
+            this,
+            navigate = { section = it; renderDevices() },
+            setNoise = { value -> selected?.let { (device, profile) -> runOperation(device, profile, setting = value) } },
+            setEq = { value -> selected?.let { (device, profile) -> runOperation(device, profile, preset = value) } },
+            setSpatial = { value -> selected?.let { (device, profile) -> runOperation(device, profile, spatial = value) } },
+            setLdac = { value -> selected?.let { (device, profile) -> runOperation(device, profile, ldac = value) } },
+            readGestures = { selected?.let { (device, profile) -> runOperation(device, profile, readGestures = true) } },
+            refreshDevices = ::renderDevices,
+            clearSelection = {
+                selected = null
+                lastAncSetting = null
+                gestureAssignments.clear()
+                status.text = ""
+                renderDevices()
+            },
+            openBluetooth = { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) },
+            cancel = {
+                cancelConnection()
+                status.text = "Canceled. Refresh to check the settings on the earbuds."
+                renderDevices()
+            },
+        )
+        screen.setOnApplyWindowInsetsListener { view, insets ->
+            val edges = if (Build.VERSION.SDK_INT >= 30) {
+                insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            } else {
+                @Suppress("DEPRECATION")
+                android.graphics.Insets.of(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
+                    insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
             }
+            view.setPadding(edges.left, edges.top, edges.right, edges.bottom)
+            insets
         }
-        setContentView(scroll)
-        panel.addView(TextView(this).apply {
-            text = "LibreBuds"
-            textSize = 36f
-            isAccessibilityHeading = true
-        })
-        panel.addView(TextView(this).apply {
-            text = "EP10 Pro settings"
-            textSize = 18f
-            setPadding(0, 0, 0, dp(20))
-        })
-        status = TextView(this).apply {
-            textSize = 16f
-            accessibilityLiveRegion = TextView.ACCESSIBILITY_LIVE_REGION_POLITE
-            setPadding(0, 0, 0, dp(16))
-        }
-        panel.addView(status)
-        readback = TextView(this).apply {
-            textSize = 18f
-            setPadding(0, 0, 0, dp(16))
-        }
-        panel.addView(readback)
-        devices = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        panel.addView(devices)
+        setContentView(screen)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt("section", section.ordinal)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onResume() {
@@ -112,118 +108,59 @@ class MainActivity : Activity() {
     }
 
     private fun renderDevices() {
-        devices.removeAllViews()
-        if (Build.VERSION.SDK_INT >= 31 &&
+        val needsPermission = Build.VERSION.SDK_INT >= 31 &&
             checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
-        ) {
-            status.text = "Allow Nearby devices to see your paired earbuds."
-            button("Allow Nearby devices") {
-                requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 1)
+        val adapter = if (needsPermission) null else getSystemService(BluetoothManager::class.java)?.adapter
+        val enabled = adapter?.isEnabled == true
+        val matches = if (enabled) {
+            adapter!!.bondedDevices.mapNotNull { device ->
+                supportedProfiles.firstOrNull { it.matches(device.name) }?.let { device to it }
             }
-            return
+        } else emptyList()
+        val active = selected?.takeIf { it in matches }?.second
+        val hint = when {
+            needsPermission -> "Allow Nearby devices to use Bluetooth."
+            !enabled -> "Bluetooth is off."
+            matches.isEmpty() -> "Pair your earbuds in Android Bluetooth settings."
+            active == null -> "Choose paired earbuds in Device."
+            connection != null -> "Bluetooth session in progress."
+            else -> "Paired · Connects when reading or changing settings"
         }
-        val adapter = getSystemService(BluetoothManager::class.java)?.adapter
-        if (adapter?.isEnabled != true) {
-            status.text = "Turn on Bluetooth in Android Settings, then refresh."
-        } else {
-            val matches = adapter.bondedDevices.mapNotNull { device ->
-                val name = device.name
-                supportedProfiles.firstOrNull { it.matches(name) }?.let { device to it }
+        val counts = matches.groupingBy { it.second }.eachCount()
+        val listed = mutableMapOf<DeviceProfile, Int>()
+        val pairedDevices = matches.map { target ->
+            val (device, profile) = target
+            val index = listed.getOrDefault(profile, 0) + 1
+            listed[profile] = index
+            val label = when {
+                selected == target -> "Refresh settings"
+                counts.getValue(profile) > 1 -> "${profile.displayName} ($index)"
+                else -> profile.displayName
             }
-            val countsByProfile = matches.groupingBy { it.second }.eachCount()
-            val listedByProfile = mutableMapOf<DeviceProfile, Int>()
-            status.text = if (matches.isEmpty()) {
-                "Pair your EP10 Pro in Android Settings, then refresh."
-            } else {
-                "Select your paired EP10 Pro to read its settings."
-            }
-            matches.forEach { (device, profile) ->
-                val label = if (countsByProfile.getValue(profile) == 1) {
-                    profile.displayName
-                } else {
-                    val number = listedByProfile.getOrDefault(profile, 0) + 1
-                    listedByProfile[profile] = number
-                    "${profile.displayName} ($number)"
-                }
-                button(if (selected == (device to profile)) "Refresh settings" else label) {
-                    runOperation(device, profile)
-                }
-            }
-            selected?.takeIf { it in matches }?.let { (device, profile) ->
-                if (profile.gestureChoices.isNotEmpty()) {
-                    heading("Gestures")
-                    button("Read both earbuds’ gestures") { runOperation(device, profile, readGestures = true) }
-                    addGestureControls(device, profile)
-                }
-                addNoiseControls(device, profile)
-                if (profile.spatialModes.isNotEmpty()) {
-                    heading("Spatial audio")
-                    profile.spatialModes.forEach { mode ->
-                        button(mode.label) { runOperation(device, profile, spatial = mode) }
-                    }
-                    heading("LDAC")
-                    button("Enable LDAC") { runOperation(device, profile, ldac = true) }
-                    button("Disable LDAC") { runOperation(device, profile, ldac = false) }
-                }
-                if (profile.eqPresets.isNotEmpty()) {
-                    heading("Equalizer presets")
-                    profile.eqPresets.forEach { preset ->
-                        button(preset.label) { runOperation(device, profile, preset = preset) }
-                    }
-                }
-            }
+            label to { runOperation(device, profile) }
         }
-        button("Refresh paired devices") { renderDevices() }
-    }
-
-    private fun addGestureControls(device: BluetoothDevice, profile: DeviceProfile) {
-        for ((earbud, assignments) in gestureAssignments) {
-            for ((gesture, actionId) in assignments) {
-                val slot = GestureSlot(earbud, gesture)
-                val current = GestureAction.entries.firstOrNull { it.id == actionId }
-                val choices = profile.gestureChoices[slot].orEmpty()
-                val label = "${earbud.label} ${gesture.label.lowercase()}: ${current?.label ?: "Unknown action ($actionId)"}"
-                if (current != null && current in choices) {
-                    button(label) {
-                        AlertDialog.Builder(this)
-                            .setTitle("${earbud.label} ${gesture.label.lowercase()}")
-                            .setItems(choices.map { it.label }.toTypedArray()) { _, index ->
-                                if (choices[index] != current) {
-                                    runOperation(device, profile, gesture = GestureSelection(slot, choices[index]))
-                                }
-                            }
-                            .setNegativeButton("Cancel", null)
-                            .show()
-                    }
-                } else {
-                    devices.addView(TextView(this).apply {
-                        text = label
-                        setPadding(dp(8), dp(6), dp(8), dp(6))
-                    })
-                }
-            }
+        val permission = if (needsPermission) {
+            { requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 1) }
+        } else null
+        screen.render(section, ScreenState(
+            deviceName = active?.displayName,
+            connectionHint = hint,
+            pairedDevices = pairedDevices,
+            requestPermission = permission,
+            busy = connection != null,
+            batteries = if (active != null) snapshot else EarbudSettings(),
+            noiseSettings = active?.noiseSettings.orEmpty(),
+            lastAncSetting = lastAncSetting,
+            eqPresets = active?.eqPresets.orEmpty(),
+            equalizerIndex = equalizerIndex,
+            spatialModes = active?.spatialModes.orEmpty(),
+            spatialMode = spatialMode,
+            ldac = ldacEnabled,
+            gestureChoices = active?.gestureChoices.orEmpty(),
+            assignments = if (active != null) gestureAssignments else emptyMap(),
+        )) { value ->
+            selected?.let { (device, profile) -> runOperation(device, profile, gesture = value) }
         }
-    }
-
-    private fun addNoiseControls(device: BluetoothDevice, profile: DeviceProfile) {
-        profile.noiseSettings.filter { it.state.mode != NoiseMode.ANC }.forEach { setting ->
-            button(setting.label) { runOperation(device, profile, setting) }
-        }
-        if (profile.noiseSettings.any { it.state.mode == NoiseMode.ANC }) {
-            heading("Noise cancellation")
-            profile.noiseSettings.filter { it.state.mode == NoiseMode.ANC }.forEach { setting ->
-                button(setting.label) { runOperation(device, profile, setting) }
-            }
-        }
-    }
-
-    private fun heading(label: String) {
-        devices.addView(TextView(this).apply {
-            text = label
-            isAccessibilityHeading = true
-            textSize = 18f
-            setPadding(0, dp(12), 0, 0)
-        })
     }
 
     private fun runOperation(
@@ -244,6 +181,7 @@ class MainActivity : Activity() {
             renderDevices()
             return
         }
+        if (selected != (device to profile)) lastAncSetting = null
         if (selected != (device to profile) || readGestures) gestureAssignments.clear()
         gesture?.let { gestureAssignments.remove(it.slot.earbud) }
         selected = device to profile
@@ -261,15 +199,9 @@ class MainActivity : Activity() {
             else -> EarbudSettings()
         })
         connection = link
-        devices.removeAllViews()
         status.text = if (changeLabel == null) "Connecting and reading earbud settings…"
             else "Applying and verifying $changeLabel…"
-        button("Cancel") {
-            cancelConnection()
-            renderDevices()
-            status.text = if (changeLabel == null) "Settings read canceled."
-                else "Canceled. Refresh to check the setting on the earbuds."
-        }
+        renderDevices()
         val deadline = Runnable {
             val message = if (changeLabel == null) {
                 "Read timed out. Make sure the earbuds are awake and nearby."
@@ -329,7 +261,6 @@ class MainActivity : Activity() {
                     handler.post {
                         if (connection === link) {
                             ldacEnabled = reported
-                            displaySettings(snapshot)
                         }
                     }
                     when {
@@ -343,7 +274,6 @@ class MainActivity : Activity() {
                         if (connection === link) {
                             spatialMode = result.reported
                             ldacEnabled = result.ldacEnabled
-                            displaySettings(snapshot)
                         }
                     }
                     when {
@@ -359,7 +289,6 @@ class MainActivity : Activity() {
                     handler.post {
                         if (connection === link) {
                             equalizerIndex = result.reportedIndex
-                            displaySettings(snapshot)
                         }
                     }
                     when {
@@ -379,7 +308,6 @@ class MainActivity : Activity() {
                         handler.post {
                             if (connection === link) {
                                 equalizerIndex = index
-                                displaySettings(snapshot)
                             }
                         }
                     }
@@ -388,14 +316,12 @@ class MainActivity : Activity() {
                         handler.post {
                             if (connection === link) {
                                 spatialMode = reportedSpatial
-                                displaySettings(snapshot)
                             }
                         }
                         val reportedLdac = protocol.readLdac()
                         handler.post {
                             if (connection === link) {
                                 ldacEnabled = reportedLdac
-                                displaySettings(snapshot)
                             }
                         }
                     }
@@ -427,26 +353,11 @@ class MainActivity : Activity() {
 
     private fun displaySettings(settings: EarbudSettings) {
         snapshot = settings
-        val unavailable = "Unavailable"
-        fun battery(percent: Int?) = percent?.let { "$it%" } ?: unavailable
-        val presets = selected?.second?.eqPresets.orEmpty()
-        val eqLabel = equalizerIndex?.let { index ->
-            presets.firstOrNull { it.index == index }?.label ?: "Unrecognized preset ($index)"
+        if (settings.noise?.mode == NoiseMode.ANC) {
+            selected?.second?.noiseSettings?.firstOrNull { it.state == settings.noise }?.let {
+                lastAncSetting = it
+            }
         }
-        val fields = mutableListOf(
-            "Last reported by the earbuds",
-            "Left battery  ${battery(snapshot.left)}",
-            "Right battery  ${battery(snapshot.right)}",
-            "Case battery  ${battery(snapshot.case)}",
-            "Noise mode  ${snapshot.noise?.label ?: unavailable}",
-        )
-        if (presets.isNotEmpty()) fields.add("Equalizer  ${eqLabel ?: unavailable}")
-        if (selected?.second?.spatialModes.orEmpty().isNotEmpty()) {
-            fields.add("Spatial audio  ${spatialMode?.label ?: unavailable}")
-            val codec = ldacEnabled?.let { if (it) "On" else "Off" } ?: unavailable
-            fields.add("LDAC  $codec")
-        }
-        readback.text = fields.joinToString("\n")
     }
 
     private fun finishCheck(link: RfcommConnection, message: String) {
@@ -468,13 +379,4 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun button(label: String, action: () -> Unit) {
-        devices.addView(Button(this).apply {
-            text = label
-            isAllCaps = false
-            setOnClickListener { action() }
-        })
-    }
-
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }
