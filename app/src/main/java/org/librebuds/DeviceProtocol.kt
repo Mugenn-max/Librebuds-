@@ -8,6 +8,9 @@ internal interface DeviceProtocol {
     fun readSpatial(): SpatialMode
     fun readLdac(): Boolean
     fun requestLdac(enabled: Boolean): Boolean
+    fun readFirmware(): FirmwareVersions
+    fun readLowLatency(): Boolean?
+    fun setLowLatency(enabled: Boolean): LowLatencyChange
     fun setSpatial(mode: SpatialMode): SpatialChange
     fun readGestures(earbud: Earbud): Map<Gesture, Int>
     fun setGesture(selection: GestureSelection): GestureChange
@@ -53,3 +56,25 @@ internal data class SpatialChange(
     val ldacEnabled: Boolean,
     val outcome: SpatialOutcome,
 )
+
+internal data class FirmwareVersions(val left: String, val right: String)
+internal data class LowLatencyChange(val reported: Boolean?, val outcome: LowLatencyOutcome)
+internal enum class LowLatencyOutcome { ACKNOWLEDGED, REJECTED, BLOCKED_BY_LDAC }
+
+internal sealed interface EqApplication {
+    data class ConfirmationRequired(val spatial: SpatialMode) : EqApplication
+    data class SpatialChangeFailed(val spatial: SpatialMode) : EqApplication
+    data class Applied(val change: EqChange, val spatial: SpatialMode) : EqApplication
+}
+
+internal fun DeviceProtocol.applyEqualizer(preset: EqPreset, allowDisableSpatial: Boolean): EqApplication {
+    val spatial = readSpatial()
+    if (spatial != SpatialMode.NORMAL) {
+        if (!allowDisableSpatial) return EqApplication.ConfirmationRequired(spatial)
+        val result = setSpatial(SpatialMode.NORMAL)
+        if (result.outcome != SpatialOutcome.ACKNOWLEDGED || result.reported != SpatialMode.NORMAL) {
+            return EqApplication.SpatialChangeFailed(result.reported)
+        }
+    }
+    return EqApplication.Applied(setEqualizer(preset), readSpatial())
+}

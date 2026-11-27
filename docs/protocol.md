@@ -76,10 +76,14 @@ noise query on that socket.
 | Feature | Reference-derived expectation | Capture-confirmed on EP10 Pro V1.2.23 | LibreBuds hardware-tested |
 | --- | --- | --- | --- |
 | Control endpoint and framing | B4S Android analysis predicts Classic SPP and the unwrapped branch. baseus-desktop documents bare BP1 Pro framing over RFCOMM. | SDP UUID 1101, server channel 1, bare BA/AA, no application checksum observed. All three captures. | Connection confirmed by the owner. |
-| Bud batteries | B4S documents `BA 02` and a four-byte battery payload. | `BA 02` → `AA 02 64 00 64 01`. The middle and last bytes identify left and right. All three captures. | Left and right matched the Baseus app at 100%. LibreBuds later displayed 80% left and 90% right. Those lower values were reported without a Baseus comparison. |
-| Case battery and startup | BP1 notes identify `AA 27`. B4S describes `BA 01` as a state reread and also lists a separate case query. | `AA 27 64 00` arrives without a dedicated case query and in startup exchanges. All three captures. The second payload byte was always zero here. | Case matched the Baseus app at 100%. Lower levels pending. |
+| Bud batteries | B4S documents `BA 02` and a four-byte battery payload. | `BA 02` → `AA 02 64 00 64 01`. The middle and last bytes identify left and right. All three captures. | Left and right matched the Baseus app at 100%. The owner later confirmed LibreBuds and Baseus matched at 80% left and 90% right. |
+| Case battery and startup | BP1 notes identify `AA 27`. B4S describes `BA 01` as a state reread and also lists a separate case query. | `AA 27 64 00` arrives without a dedicated case query and in startup exchanges. All three captures. The second payload byte was always zero here. | Case matched the Baseus app at 100%, including the later lower-earbud-battery test. Lower case levels are pending. |
 | Current noise mode | B4S predicts `BA 33` / `AA 33` and documents a longer payload in parts of its implementation. | `BA 33` → four-byte `AA 33 mode parameter`: normal `00 FF`, ANC `01 xx`, transparency `02 FF`. All three captures. | Normal, ANC and Transparency individually confirmed. |
 | ANC changes and profiles | B4S documents `BA 34 mode parameter` and parameters `65`–`68` plus custom levels 1–5. | Observed custom levels and four environment selectors. `AA 34 01` is success followed by separate `AA 33` readback. Captures include `AA 34 0B` rejection. The exact UI action chronology is unavailable. | Owner verified Normal, Transparency, all four ANC profiles and all five custom levels with LDAC disabled. |
+| Firmware version | BP1-family references describe `BA 19`; BP1 Ultra notes decode major/minor nibbles plus a decimal patch byte. | `BA 19` returned `AA 19 01 12 17 12 17`, which decodes as 1.2.23 for both earbuds and matches the reported test firmware. | LibreBuds display check pending. |
+| Low Latency Mode | B4S identifies the BP1 family `AA 23` game-mode state and `BA 24` write. | `BA 24 01/00` returned `AA 24 01`, followed separately by `AA 23 01/00`. A startup burst also reports `AA 23`. | LibreBuds switching and LDAC guard pending. |
+| Custom EQ | B4S describes BP1 Pro custom index 101, eight bands and gain encoding. | EP10 Pro captures contain factory filter writes, but no labeled eight-band custom write or individual filter readback. | Eight-band editor saves local profiles only. Applying to earbuds is pending. |
+| Rename and defaults | Reference models use differing device-setting paths. | EP10 Pro returned `AA 36 01`, but there is no captured rename or reset write and readback. | Local rename and forget only. Reset pending. |
 | LDAC | B4S predicts `BA 74` query and `BA 75 00/01` change. | `AA 74 00/01` and `AA 75 01` observed, including both requested values in captures 2 and 3. Codec restrictions still need an isolated test. | Owner verified LDAC detection and switching with readback after reconnect on V1.2.23. |
 | EQ presets | B4S identifies `BA 30` / `AA 30` for preset index and `BA 31` for the filter data. | Capture 2 has independent preset index and filter write exchanges. `BA 31` writes carried indices 00, 01, 03, 07–0A and six or seven filter tuples. `AA 31 01` acknowledged the writes, and a later `AA 30 0A` reported the last index. All seven preset payloads match the BP1 Pro reference byte for byte, supporting its labels. Custom filter readback remains unresolved. | Owner verified all seven presets and persistence after refresh on V1.2.23. |
 | Gestures | B4S's experimental EP10 Pro catalog selects legacy. | `AA 8B 01` advertises v2, and captures 2 and 3 contain v2 exchanges. In capture 3, `BA 8C side FF` returns the side followed by four layout/function pairs. `BA 8D side layout function` returned the two-byte payload `01 01`; a later query exposed updated assignments. Base action labels follow the reference mapping. Child mappings remain unresolved. | LibreBuds readback and limited edits await hardware testing. |
@@ -111,6 +115,21 @@ or a rejection and shows the reported state. A missing reply or transport
 failure leaves the write outcome unverified. Writes are never retried
 automatically. The owner tested all eleven controls successfully on V1.2.23
 with LDAC disabled. Behavior with LDAC enabled still needs verification.
+
+## EQ and spatial audio
+
+LibreBuds reads spatial mode before applying a factory EQ preset. If spatial
+is active, it asks the user whether to disable it. An approved change first
+sets spatial mode to Normal and checks its readback before writing EQ. The
+app then reads back the EQ index and spatial mode. After changing spatial
+audio directly, the device's EQ index is queried to detect any change.
+Whether this firmware internally changes the applied filter curve without
+changing its reported EQ index remains unverified.
+
+The custom editor supports named local drafts, editing, renaming, deleting
+and resetting eight bands. Its ±6 dB range and 1 dB step are local editing
+choices, informed by the official graph and subject to hardware validation.
+There is no device write path or active earbud profile indication for drafts.
 
 ## Equalizer presets
 

@@ -3,6 +3,7 @@ package org.librebuds
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
@@ -28,6 +29,8 @@ class MainActivity : Activity() {
     private var equalizerIndex: Int? = null
     private var spatialMode: SpatialMode? = null
     private var ldacEnabled: Boolean? = null
+    private var lowLatency: Boolean? = null
+    private var firmware: FirmwareVersions? = null
     private val gestureAssignments = mutableMapOf<Earbud, Map<Gesture, Int>>()
 
     private data class LdacVerification(val requested: Boolean, val acknowledged: Boolean)
@@ -53,6 +56,11 @@ class MainActivity : Activity() {
             setEq = { value -> selected?.let { (device, profile) -> runOperation(device, profile, preset = value) } },
             setSpatial = { value -> selected?.let { (device, profile) -> runOperation(device, profile, spatial = value) } },
             setLdac = { value -> selected?.let { (device, profile) -> runOperation(device, profile, ldac = value) } },
+            setLowLatency = { value ->
+                selected?.let { (device, profile) -> runOperation(device, profile, latency = value) }
+            },
+            rename = ::renameAlias,
+            openCustomEq = { CustomEqLibrary(this, preferences).open() },
             readGestures = { selected?.let { (device, profile) -> runOperation(device, profile, readGestures = true) } },
             refreshDevices = ::restoreAndSync,
             clearSelection = {
@@ -128,6 +136,29 @@ class MainActivity : Activity() {
         return android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
     }
 
+    private fun renameAlias() {
+        val (device, profile) = selected ?: return
+        val key = "alias_${deviceKey(device)}"
+        val name = android.widget.EditText(this).apply {
+            setSingleLine()
+            setText(preferences.getString(key, ""))
+            hint = profile.displayName
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Rename in LibreBuds")
+            .setMessage("This name is saved on this phone.")
+            .setView(name)
+            .setPositiveButton("Save") { _, _ ->
+                val alias = name.text.toString().trim().take(40)
+                preferences.edit().apply {
+                    if (alias.isEmpty()) remove(key) else putString(key, alias)
+                }.apply()
+                renderDevices()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun pairedDevices(): PairedDevices {
         val needsPermission = Build.VERSION.SDK_INT >= 31 &&
             checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
@@ -172,7 +203,15 @@ class MainActivity : Activity() {
             { requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 1) }
         } else null
         screen.render(section, ScreenState(
-            deviceName = active?.displayName,
+            deviceName = active?.let { profile ->
+                val device = selected?.first
+                if (device == null) profile.displayName
+                else preferences.getString("alias_${deviceKey(device)}", profile.displayName)
+            },
+            deviceModel = active?.displayName,
+            firmware = firmware.takeIf { active != null },
+            supportsDeviceDetails = active?.supportsDeviceDetails == true,
+            lowLatency = lowLatency.takeIf { active != null },
             connectionHint = hint,
             pairedDevices = pairedDevices,
             requestPermission = permission,
@@ -197,7 +236,7 @@ class MainActivity : Activity() {
         preset: EqPreset? = null, spatial: SpatialMode? = null,
         ldac: Boolean? = null, verifyLdac: LdacVerification? = null,
         readGestures: Boolean = false, gesture: GestureSelection? = null,
-        retryRead: Boolean = true,
+        retryRead: Boolean = true, latency: Boolean? = null, allowDisableSpatial: Boolean = false,
     ) {
         cancelConnection()
         val link = try {
@@ -211,22 +250,27 @@ class MainActivity : Activity() {
             renderDevices()
             return
         }
-        if (selected != (device to profile)) lastAncSetting = null
+        if (selected != (device to profile)) {
+            lastAncSetting = null
+            firmware = null
+        }
         val isSettingsSync = setting == null && preset == null && spatial == null && ldac == null &&
-            verifyLdac == null && gesture == null
+            verifyLdac == null && gesture == null && latency == null
         if (selected != (device to profile) || isSettingsSync) gestureAssignments.clear()
         gesture?.let { gestureAssignments.remove(it.slot.earbud) }
         selected = device to profile
         val changeLabel = setting?.label ?: preset?.label ?: spatial?.let { "Spatial audio · ${it.label}" }
             ?: gesture?.let { "gesture · ${it.action.label}" }
+            ?: latency?.let { "Low Latency Mode" }
             ?: if (ldac != null || verifyLdac != null) "LDAC" else null
-        if ((changeLabel == null && !readGestures) || preset != null) equalizerIndex = null
+        if (changeLabel == null && !readGestures) equalizerIndex = null
+        if ((isSettingsSync && !readGestures) || latency != null || ldac != null) lowLatency = null
         if ((changeLabel == null && !readGestures) || spatial != null || ldac != null) {
             spatialMode = null
             ldacEnabled = null
         }
         displaySettings(when {
-            setting != null -> snapshot.copy(noise = null)
+            setting != null || ldac != null -> snapshot.copy(noise = null)
             changeLabel != null || readGestures -> snapshot
             else -> EarbudSettings()
         })
@@ -250,7 +294,21 @@ class MainActivity : Activity() {
                 link.connect()
                 connected = true
                 val protocol = link.protocol(profile)
-                if (gesture != null) {
+                if (latency != null) {
+                    val result = protocol.setLowLatency(latency)
+                    handler.post {
+                        if (connection === link) lowLatency = result.reported
+                    }
+                    when {
+                        result.outcome == LowLatencyOutcome.BLOCKED_BY_LDAC ->
+                            "Turn off LDAC before enabling Low Latency Mode."
+                        result.outcome == LowLatencyOutcome.REJECTED ->
+                            "The earbuds rejected the Low Latency Mode change."
+                        result.reported != latency ->
+                            "The earbuds reported a different Low Latency Mode setting."
+                        else -> if (latency) "Low Latency Mode is on." else "Low Latency Mode is off."
+                    }
+                } else if (gesture != null) {
                     val result = protocol.setGesture(gesture)
                     handler.post {
                         if (connection === link) {
@@ -292,10 +350,16 @@ class MainActivity : Activity() {
                             ldacEnabled = reported
                         }
                     }
-                    when {
+                    val verification = when {
                         !verifyLdac.acknowledged -> "The earbuds rejected the LDAC change."
                         reported != verifyLdac.requested -> "The earbuds reported a different LDAC setting."
                         else -> if (reported) "Verified LDAC on." else "Verified LDAC off."
+                    }
+                    try {
+                        syncSettings(link, profile, protocol)
+                        verification
+                    } catch (_: IOException) {
+                        "$verification Some settings could not be refreshed."
                     }
                 } else if (spatial != null) {
                     val result = protocol.setSpatial(spatial)
@@ -304,6 +368,11 @@ class MainActivity : Activity() {
                             spatialMode = result.reported
                             ldacEnabled = result.ldacEnabled
                         }
+                    }
+                    if (result.outcome != SpatialOutcome.BLOCKED_BY_LDAC && profile.eqPresets.isNotEmpty()) {
+                        handler.post { if (connection === link) equalizerIndex = null }
+                        val reportedEq = protocol.readEqualizer()
+                        handler.post { if (connection === link) equalizerIndex = reportedEq }
                     }
                     when {
                         result.outcome == SpatialOutcome.BLOCKED_BY_LDAC ->
@@ -314,47 +383,46 @@ class MainActivity : Activity() {
                         else -> "Verified spatial audio: ${spatial.label}."
                     }
                 } else if (preset != null) {
-                    val result = protocol.setEqualizer(preset)
-                    handler.post {
-                        if (connection === link) {
-                            equalizerIndex = result.reportedIndex
+                    when (val result = protocol.applyEqualizer(preset, allowDisableSpatial)) {
+                        is EqApplication.ConfirmationRequired -> {
+                            handler.post {
+                                if (connection === link) {
+                                    spatialMode = result.spatial
+                                    finishCheck(link, "")
+                                    AlertDialog.Builder(this)
+                                        .setTitle("Spatial audio is on")
+                                        .setMessage("Turn off spatial audio to apply ${preset.label}?")
+                                        .setPositiveButton("Turn off and apply") { _, _ ->
+                                            runOperation(device, profile, preset = preset,
+                                                allowDisableSpatial = true)
+                                        }
+                                        .setNegativeButton("Cancel", null)
+                                        .show()
+                                }
+                            }
+                            return@thread
                         }
-                    }
-                    when {
-                        !result.accepted -> "The earbuds rejected the EQ change."
-                        result.reportedIndex != preset.index ->
-                            "The earbuds reported a different EQ preset."
-                        else -> "Verified on the earbuds: ${preset.label}."
+                        is EqApplication.SpatialChangeFailed -> {
+                            handler.post { if (connection === link) spatialMode = result.spatial }
+                            "Couldn’t verify that spatial audio was off. EQ was not applied."
+                        }
+                        is EqApplication.Applied -> {
+                            handler.post {
+                                if (connection === link) {
+                                    equalizerIndex = result.change.reportedIndex
+                                    spatialMode = result.spatial
+                                }
+                            }
+                            when {
+                                !result.change.accepted -> "The earbuds rejected the EQ change."
+                                result.change.reportedIndex != preset.index ->
+                                    "The earbuds reported a different EQ preset."
+                                else -> "Verified on the earbuds: ${preset.label}."
+                            }
+                        }
                     }
                 } else if (setting == null) {
-                    protocol.readSettings { settings ->
-                        handler.post {
-                            if (connection === link) displaySettings(settings)
-                        }
-                    }
-                    if (profile.eqPresets.isNotEmpty()) {
-                        val index = protocol.readEqualizer()
-                        handler.post {
-                            if (connection === link) {
-                                equalizerIndex = index
-                            }
-                        }
-                    }
-                    if (profile.spatialModes.isNotEmpty()) {
-                        val reportedSpatial = protocol.readSpatial()
-                        handler.post {
-                            if (connection === link) {
-                                spatialMode = reportedSpatial
-                            }
-                        }
-                        val reportedLdac = protocol.readLdac()
-                        handler.post {
-                            if (connection === link) {
-                                ldacEnabled = reportedLdac
-                            }
-                        }
-                    }
-                    if (profile.gestureChoices.isNotEmpty()) syncGestures(link, protocol)
+                    syncSettings(link, profile, protocol)
                     "Settings read from the earbuds."
                 } else {
                     val result = protocol.setNoise(setting)
@@ -393,6 +461,29 @@ class MainActivity : Activity() {
             }
             handler.post { finishCheck(link, message) }
         }
+    }
+
+    private fun syncSettings(link: RfcommConnection, profile: DeviceProfile, protocol: DeviceProtocol) {
+        protocol.readSettings { settings ->
+            handler.post { if (connection === link) displaySettings(settings) }
+        }
+        if (profile.eqPresets.isNotEmpty()) {
+            val index = protocol.readEqualizer()
+            handler.post { if (connection === link) equalizerIndex = index }
+        }
+        if (profile.spatialModes.isNotEmpty()) {
+            val spatial = protocol.readSpatial()
+            handler.post { if (connection === link) spatialMode = spatial }
+            val ldac = protocol.readLdac()
+            handler.post { if (connection === link) ldacEnabled = ldac }
+        }
+        if (profile.supportsDeviceDetails) {
+            val versions = protocol.readFirmware()
+            handler.post { if (connection === link) firmware = versions }
+            val latency = protocol.readLowLatency()
+            handler.post { if (connection === link) lowLatency = latency }
+        }
+        if (profile.gestureChoices.isNotEmpty()) syncGestures(link, protocol)
     }
 
     private fun syncGestures(link: RfcommConnection, protocol: DeviceProtocol) {

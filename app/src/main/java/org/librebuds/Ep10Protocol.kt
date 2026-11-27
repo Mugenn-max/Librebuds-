@@ -26,6 +26,7 @@ internal class Ep10Protocol(
     private var startupPending = false
     private var gestureVersion: Int? = null
     private var receivedBattery = false
+    private var lowLatency: Boolean? = null
 
     override fun readSettings(publish: (EarbudSettings) -> Unit): EarbudSettings {
         var settings = EarbudSettings()
@@ -135,6 +136,45 @@ internal class Ep10Protocol(
         startupPending = false
     }
 
+    override fun readFirmware(): FirmwareVersions {
+        finishStartup()
+        request(0x19)
+        return awaitReply { opcode, payload ->
+            if (opcode == 0x19 && payload[0] == 1) {
+                fun version(revision: Int, patch: Int) =
+                    "${revision ushr 4}.${revision and 0xf}.$patch"
+                FirmwareVersions(version(payload[1], payload[2]), version(payload[3], payload[4]))
+            } else null
+        }
+    }
+
+    override fun readLowLatency(): Boolean? {
+        finishStartup()
+        if (lowLatency == null) {
+            startupPending = true
+            request(0x01)
+            finishStartup()
+        }
+        return lowLatency
+    }
+
+    override fun setLowLatency(enabled: Boolean): LowLatencyChange {
+        val ldac = readLdac()
+        if (enabled && ldac) {
+            return LowLatencyChange(readLowLatency(), LowLatencyOutcome.BLOCKED_BY_LDAC)
+        }
+        request(0x24, if (enabled) 1 else 0)
+        val accepted = awaitReply { opcode, payload ->
+            if (opcode == 0x24) payload[0] == 1 else null
+        }
+        lowLatency = null
+        if (accepted) {
+            val reported = awaitReply { opcode, _ -> if (opcode == 0x23) lowLatency else null }
+            return LowLatencyChange(reported, LowLatencyOutcome.ACKNOWLEDGED)
+        }
+        return LowLatencyChange(readLowLatency(), LowLatencyOutcome.REJECTED)
+    }
+
     override fun setSpatial(mode: SpatialMode): SpatialChange {
         val ldac = readLdac()
         if (ldac && mode != SpatialMode.NORMAL) {
@@ -231,7 +271,10 @@ internal class Ep10Protocol(
         0x19 -> IntArray(5) { readByte() }
         0x21 -> IntArray(3) { readByte() }
         0x27, 0x33 -> IntArray(2) { readByte() }
-        0x23, 0x30, 0x31, 0x34, 0x36, 0x42, 0x43, 0x74, 0x75 -> intArrayOf(readByte())
+        0x24, 0x30, 0x31, 0x34, 0x36, 0x42, 0x43, 0x74, 0x75 -> intArrayOf(readByte())
+        0x23 -> intArrayOf(readByte().also {
+            lowLatency = when (it) { 0 -> false; 1 -> true; else -> null }
+        })
         0x80 -> IntArray(7) { readByte() }
         0x8b -> intArrayOf(readByte().also { gestureVersion = it })
         0x8c -> IntArray(9) { readByte() }

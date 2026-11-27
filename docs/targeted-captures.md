@@ -1,62 +1,92 @@
-# Targeted EP10 Pro captures
+# One capture session for the remaining EP10 Pro questions
 
-Use firmware V1.2.23 and the official Baseus app. Keep the captures outside
-the repository and share their local paths. Note the listed actions in order
-with approximate timestamps. Leave three seconds between changes so packets
-can be assigned to one action. Use one capture for all four sections if practical. Put a timestamp and label
-at each section boundary. Start the capture before opening the Baseus app
-so the connection and startup traffic are included. Keep both earbuds
-awake, record the initial LDAC and spatial settings, and restore any settings
-you changed at the end. If a button or option is absent, note that and skip it.
+1. Use the official Baseus app with both earbuds awake. Write down the
+   current ANC, EQ, spatial, Low Latency and LDAC settings so you can
+   restore them. Start Bluetooth HCI logging before opening the app.
+2. Keep a numbered list of actions and approximate times. Pause three
+   seconds after each change. After a change, leave that page and reopen
+   it to include any settings reads. Mark any control that is absent or
+   disabled. A single log with notes is enough.
 
-## 1. Gesture labels and actions
+## A. Gesture choices
 
-Record the assignments and available actions shown by the Baseus app for
-each earbud and gesture. Screenshots of those menus or a typed list are enough
-for the labels. In a capture, open Gestures, select each earbud, then change
-one assignment at a time. Go back and reopen the gesture screen after each
-change to record readback. Prioritize right double tap, right triple tap and
-touch and hold on both sides. Capture each available action you want supported
-that LibreBuds does not already offer, including the left-side actions where
-they differ. Record the old and new labels. If Noise Control
-opens a submenu, change one submenu option, reopen it, and record both labels.
-Restore your original assignments at the end.
+3. Open Gestures. For each earbud, open Single tap, Double-tap, Triple-tap
+   and Tap and hold. Capture a screenshot or write down the exact options
+   and the current assignment for each menu.
+4. For each gesture, select each available action that LibreBuds does not
+   yet offer for that earbud. Record the side, gesture and chosen label,
+   then reopen the page before selecting the next one. Include Next Track
+   and ambient sound control where offered. If ambient sound control
+   has a submenu, change one option at a time and record each label.
+5. Restore the original gesture assignments. Call controls need no test.
 
-## 2. Find Device timeout and disconnect
+## B. Dynamic Sound, custom EQ and compatibility
 
-Keep the earbuds out of your ears and within reach. Start and stop the left
-earbud in the Baseus app and record whether sound actually starts and stops.
-Repeat for the right earbud. For a separate run, start ringing one earbud and
-observe whether the sound stops by itself. Use the official Stop control at
-20 seconds if it is still sounding. Record whether the stop was automatic
-or manual and the elapsed time.
+6. With LDAC and spatial audio off, set Dynamic Sound to Normal. Switch to
+   Bass Boost and apply each displayed intensity in order. Repeat for
+   Dynamic Balance. If one mode has no intensity control, note that.
+   Return to Normal. Record whether EQ selection changes at any step.
+7. Open a new custom EQ profile. Set it flat, save, leave the page, and
+   reopen it. Change only 100 Hz to the smallest available positive gain
+   and save. Repeat with its maximum and minimum. For each save, note the
+   exact displayed dB value. Then change a different band, leaving the
+   first alone, and reopen the page. This distinguishes per-band fields.
+8. Close the official app, reconnect, and reopen the custom curve. If a
+   second phone is available with a fresh app session, connect it and
+   open the curve without editing. Record which name, selected preset and
+   individual gains appear on each phone. This helps distinguish values
+   stored in the earbuds from values stored by the first phone.
+9. With LDAC off, select a known factory EQ preset, then Music spatial
+   audio. Reopen EQ and record its active preset. Start an EQ change and
+   cancel the spatial conflict dialog. Repeat and confirm. Record the
+   final spatial mode and EQ selection. Repeat with Cinema if its
+   behavior differs.
 
-If the manual controls behaved as expected, start again, turn Bluetooth off
-after three seconds, and note whether the tone stops when the connection
-drops. Turn Bluetooth back on promptly and use the Baseus Stop control if
-it still sounds. Record whether reconnection alone stops it. If the sound
-continues, put the earbuds in the case and close it. Record that outcome too.
-If the official app offers a Both option, capture its start and stop separately.
-If you see any timer or playing indicator, note what it shows before and
-after reconnect. An audible observation is needed to confirm when sound stops.
+## C. Low Latency and LDAC
 
-## 3. Dynamic Sound
+10. With LDAC off, turn Low Latency Mode on and reopen its page. Repeat
+    for off. Note the displayed switch position after reopening and after
+    reconnecting.
+11. Set a known ANC profile, turn Low Latency Mode on, and select a
+    spatial mode. Enable LDAC and allow the earbuds to reconnect. Record
+    the reported ANC profile, spatial mode and Low Latency setting.
+12. With LDAC on, record which Normal, Transparency, Adaptive, Indoor,
+    Outdoor, Commuting and Customizable options remain selectable. Try
+    each that the app allows, one at a time, and note any rejection and
+    the reported state after reopening. Do the same for the Dynamic
+    Sound profiles. Disable LDAC and note which settings return. Restore
+    the original settings.
 
-Start with LDAC and spatial audio off. Open the Dynamic Sound screen and note
-the initial values. Turn Dynamic Sound on, change intensity from 1 to 2 to 3,
-and reopen the screen. With intensity held constant, toggle Bass Boost on and
-off, then Dynamic Balance on and off. After each toggle, leave and reopen the
-screen before changing the next setting so its readback is captured. Record if one feature disables another.
-Finally turn Dynamic Sound off, reopen the screen, and record the state.
-Keep other settings fixed during this section.
+## D. Audible Find Device
 
-## 4. Custom EQ filter verification
+13. Remove both earbuds before ringing. Start Left, confirm which bud
+    sounds, and tap Stop. Repeat for Right. Note whether the tone stops
+    audibly. If the app offers Both, record that separately.
+14. Start one side and watch for a timer. If the tone has not stopped
+    by 20 seconds, use Stop. Record whether stopping was automatic or
+    manual and the elapsed time.
+15. Start again, then leave the Find Device screen after three seconds.
+    Record whether the tone stops. Repeat while closing the official
+    app. Reopen it to stop the tone if needed.
+16. Start again, turn Bluetooth off after three seconds, and note
+    whether the tone stops. Restore Bluetooth promptly, observe what
+    reconnecting does, then use Stop if needed. If sound continues,
+    place the earbuds in the case and close it. Record that result
+    too. An audible check matters because the packet only acknowledges
+    the command.
 
-Write down any existing custom settings first. In one custom slot, leave all
-bands unchanged except one, for example 1 kHz at +2 dB, if available. Save,
-leave the EQ page, close the official app, reconnect, and reopen the EQ page.
-Note every band value shown. Repeat with the same band at a different value,
-then restore your original settings. If you can safely use a second phone
-with a fresh Baseus app session, read the preset and bands there without
-editing. This helps distinguish data returned by the earbuds from the first
-app's saved copy.
+## E. Device information and naming
+
+17. Open the official device-information page and record the firmware
+    version for each earbud, if shown. LibreBuds already has the version
+    packet, so this is a display cross-check.
+18. If the official app offers rename, choose a neutral temporary name
+    such as "Earbuds test". Check the name in Android Bluetooth
+    settings, then close and reopen the official app. Record which
+    screen changed, and restore the original name.
+19. If you see Restore defaults, note its exact wording and what the
+    confirmation says will be erased. Cancel the dialog. Leave reset
+    execution for a separately approved test.
+20. Stop the capture. Share the local path and your numbered notes.
+    Keep the raw log outside the repository. Avoid including personal
+    names, addresses, or unrelated screenshots in the notes.

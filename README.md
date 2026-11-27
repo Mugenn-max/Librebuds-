@@ -31,10 +31,10 @@ internet permission, accounts, telemetry or background service.
 
 ## Navigation
 
-- **Home** shows the selected earbuds, last reported batteries and quick noise modes.
-- **Sound** groups ANC profiles, custom intensity, EQ, spatial audio and LDAC.
+- **Home** shows the selected earbuds, last reported batteries, noise modes and ANC profiles.
+- **Sound** groups EQ, spatial audio, Low Latency Mode and LDAC. Custom EQ drafts stay on your phone.
 - **Gestures** shows each earbud separately, with menus for editable actions.
-- **Device** manages pairing access and refresh and shows device and app information.
+- **Device** manages selection and refresh, reads earbud firmware, and includes the offline dual-device guide.
 
 Unavailable readings appear when the app has no reported value. Unsupported
 controls remain visible as labels where they help explain a section.

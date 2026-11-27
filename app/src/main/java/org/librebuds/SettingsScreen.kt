@@ -23,6 +23,10 @@ internal enum class Section(val title: String) {
 
 internal data class ScreenState(
     val deviceName: String?,
+    val deviceModel: String?,
+    val firmware: FirmwareVersions?,
+    val supportsDeviceDetails: Boolean,
+    val lowLatency: Boolean?,
     val connectionHint: String,
     val pairedDevices: List<Pair<String, () -> Unit>>,
     val requestPermission: (() -> Unit)?,
@@ -46,6 +50,9 @@ internal class SettingsScreen(
     private val setEq: (EqPreset) -> Unit,
     private val setSpatial: (SpatialMode) -> Unit,
     private val setLdac: (Boolean) -> Unit,
+    private val setLowLatency: (Boolean) -> Unit,
+    private val rename: () -> Unit,
+    private val openCustomEq: () -> Unit,
     private val readGestures: () -> Unit,
     private val refreshDevices: () -> Unit,
     private val clearSelection: () -> Unit,
@@ -68,6 +75,11 @@ internal class SettingsScreen(
     }
     private val cancelButton = control("Cancel", action = cancel)
     private var lastSection: Section? = null
+    private var gestureSide = Earbud.LEFT
+    private var ancExpanded = false
+    private var customExpanded = false
+    private var renderedDevice: String? = null
+    private var repaintControls: () -> Unit = {}
 
     init {
         orientation = VERTICAL
@@ -89,6 +101,12 @@ internal class SettingsScreen(
     }
 
     fun render(section: Section, state: ScreenState, setGesture: (GestureSelection) -> Unit) {
+        repaintControls = { render(section, state, setGesture) }
+        if (state.deviceName != renderedDevice) {
+            renderedDevice = state.deviceName
+            ancExpanded = false
+            customExpanded = false
+        }
         val sectionChanged = section != lastSection
         if (sectionChanged) {
             lastSection = section
@@ -103,16 +121,16 @@ internal class SettingsScreen(
         val previousScroll = if (sectionChanged) 0 else scroll.scrollY
         content.removeAllViews()
         when (section) {
-            Section.HOME -> home(state)
+            Section.HOME -> home(state) { render(section, state, setGesture) }
             Section.SOUND -> sound(state)
-            Section.GESTURES -> gestures(state, setGesture)
+            Section.GESTURES -> gestures(state, setGesture) { render(section, state, setGesture) }
             Section.DEVICE -> device(state)
         }
         // Keep the user's place when a setting is refreshed.
         scroll.post { scroll.scrollTo(0, previousScroll) }
     }
 
-    private fun home(state: ScreenState) {
+    private fun home(state: ScreenState, redraw: () -> Unit) {
         card("Earbuds") {
             addView(label(state.deviceName ?: "No earbuds selected", 22, bold = true))
             addView(label(state.connectionHint, 14, muted))
@@ -121,7 +139,7 @@ internal class SettingsScreen(
         card("Battery · Last reported") {
             val battery = state.batteries
             val meterRow = row()
-            listOf("Left" to battery.left, "Right" to battery.right, "Case" to battery.case)
+            listOf("Left" to battery.left, "Case" to battery.case, "Right" to battery.right)
                 .forEach { (name, value) ->
                     meterRow.addView(column().apply {
                         setPadding(dp(4), dp(4), dp(4), dp(4))
@@ -150,73 +168,75 @@ internal class SettingsScreen(
                 },
             ) { index ->
                 when (index) {
-                    0 -> choices.firstOrNull { it.state.mode == NoiseMode.NORMAL }?.let(setNoise)
-                    1 -> {
-                        val previous = state.lastAncSetting
-                        if (previous == null) navigate(Section.SOUND)
-                        else if (reported != previous.state) setNoise(previous)
+                    0, 2 -> {
+                        ancExpanded = false
+                        customExpanded = false
+                        val mode = if (index == 0) NoiseMode.NORMAL else NoiseMode.TRANSPARENCY
+                        choices.firstOrNull { it.state.mode == mode }?.let(setNoise)
                     }
-                    2 -> choices.firstOrNull { it.state.mode == NoiseMode.TRANSPARENCY }?.let(setNoise)
+                    1 -> {
+                        if (reported?.mode == NoiseMode.ANC) {
+                            ancExpanded = !ancExpanded
+                        } else {
+                            ancExpanded = true
+                            val previous = state.lastAncSetting
+                            if (previous != null) setNoise(previous) else redraw()
+                            return@segments
+                        }
+                        redraw()
+                    }
                 }
             })
+            if (ancExpanded || reported?.mode == NoiseMode.ANC) {
+                addAncProfiles(state, redraw)
+            }
         }
+    }
+
+    private fun LinearLayout.addAncProfiles(state: ScreenState, redraw: () -> Unit) {
+        val reported = state.batteries.noise
+        val profiles = state.noiseSettings.filter { (it.state.ancParameter ?: 0) in 0x65..0x68 }
+        val levels = state.noiseSettings.filter { (it.state.ancParameter ?: 0) in 1..5 }
+        if (profiles.isEmpty() && levels.isEmpty()) return
+        val custom = levels.firstOrNull { it.state == reported }
+        val names = profiles.map { it.label } + if (levels.isEmpty()) emptyList() else listOf("Customizable")
+        val selected = if (customExpanded || custom != null) profiles.size
+            else profiles.indexOfFirst { it.state == reported }
+        addView(control("ANC profile · ${names.getOrNull(selected) ?: "Choose"}", enabled = !state.busy) {
+            menu("ANC profile", names, -1) { index ->
+                customExpanded = index == profiles.size
+                if (customExpanded) redraw() else setNoise(profiles[index])
+            }
+        })
+        if (selected != profiles.size || levels.isEmpty()) return
+        var draft = custom ?: levels.first()
+        val activeLabel = custom?.state?.ancParameter?.let { "Active level $it" } ?: "Choose intensity"
+        addView(label(activeLabel, 14, muted))
+        val value = label("Selected level ${draft.state.ancParameter}", 14, muted)
+        val apply = control("Apply intensity", enabled = !state.busy && draft != custom) { setNoise(draft) }
+        addView(value)
+        addView(SeekBar(context).apply {
+            min = 1
+            max = 5
+            progress = draft.state.ancParameter ?: 1
+            isEnabled = !state.busy
+            contentDescription = "Customizable ANC intensity"
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onStartTrackingTouch(bar: SeekBar) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar) = Unit
+                override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    draft = levels.firstOrNull { it.state.ancParameter == progress } ?: return
+                    value.text = "Selected level $progress"
+                    apply.isEnabled = draft != custom
+                }
+            })
+        }, LayoutParams(MATCH_PARENT, dp(48)))
+        addView(apply)
     }
 
     private fun sound(state: ScreenState) {
         val ready = state.deviceName != null && !state.busy
-        val reported = state.batteries.noise
-        card("ANC profiles") {
-            addView(label(reported?.label ?: "Unavailable", 19, bold = true))
-            val profiles = state.noiseSettings.filter { it.state.ancParameter?.let { value -> value in 0x65..0x68 } == true }
-            if (profiles.isNotEmpty()) addView(segments(
-                profiles.map { it.label },
-                profiles.indexOfFirst { it.state == reported },
-                List(profiles.size) { ready },
-            ) { setNoise(profiles[it]) })
-        }
-        card("Custom ANC intensity") {
-            val levels = state.noiseSettings.filter { it.state.ancParameter?.let { value -> value in 1..5 } == true }
-            val current = levels.firstOrNull { it.state == reported }
-            val currentLabel = when {
-                current != null -> "Active level ${current.state.ancParameter}"
-                reported == null -> "Unavailable"
-                else -> "No active custom level"
-            }
-            addView(label(currentLabel, 16, muted))
-            if (levels.isNotEmpty()) {
-                var draft = current
-                val value = label("Choose level 1–5", 14, muted)
-                val apply = control("Apply intensity") { draft?.let(setNoise) }.apply { isEnabled = false }
-                val slider = SeekBar(context).apply {
-                    min = 1
-                    max = 5
-                    progress = current?.state?.ancParameter ?: 1
-                    isEnabled = ready
-                    contentDescription = "Custom ANC intensity, level 1 to 5"
-                    setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                        override fun onStartTrackingTouch(bar: SeekBar) = Unit
-                        override fun onStopTrackingTouch(bar: SeekBar) = Unit
-                        override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
-                            if (!fromUser) return
-                            draft = levels.firstOrNull { it.state.ancParameter == progress }
-                            value.text = "Selected level $progress"
-                            apply.isEnabled = ready && draft != null && draft != current
-                        }
-                    })
-                }
-                // Let a user deliberately choose the minimum even when the thumb already starts there.
-                if (current == null) {
-                    draft = levels.firstOrNull { it.state.ancParameter == 1 }
-                    value.text = "Selected level 1"
-                    apply.isEnabled = ready && draft != null
-                } else {
-                    value.text = "Selected level ${current.state.ancParameter}"
-                }
-                addView(value)
-                addView(slider, LayoutParams(MATCH_PARENT, dp(48)))
-                addView(apply)
-            }
-        }
         card("Equalizer") {
             val active = state.equalizerIndex?.let { index ->
                 state.eqPresets.firstOrNull { it.index == index }?.label ?: "Unknown preset ($index)"
@@ -228,7 +248,7 @@ internal class SettingsScreen(
                     setEq(state.eqPresets[it])
                 }
             })
-            addView(label("Custom EQ · Unsupported in this build", 14, muted))
+            addView(control("Customizable EQ", enabled = !state.busy, action = openCustomEq))
         }
         card("Spatial audio") {
             addView(label(state.spatialMode?.label ?: "Unavailable", 19, bold = true))
@@ -237,12 +257,27 @@ internal class SettingsScreen(
                     state.spatialModes.map { it.label },
                     state.spatialModes.indexOf(state.spatialMode),
                     state.spatialModes.map { ready && (state.ldac != true || it == SpatialMode.NORMAL) },
+                    listOf(R.drawable.ic_spatial_normal, R.drawable.ic_spatial_music, R.drawable.ic_spatial_cinema),
                 ) { setSpatial(state.spatialModes[it]) })
             }
             if (state.ldac == true) addView(label("Turn off LDAC to select Music or Cinema.", 14, muted))
         }
-        card("Dynamic Sound") {
-            addView(label("Dynamic Sound, Bass Boost and Dynamic Balance · Unsupported in this build", 14, muted))
+        if (state.supportsDeviceDetails) card("Low Latency Mode") {
+            val enabled = state.lowLatency
+            if (enabled == null) addView(label("Unavailable", 14, muted))
+            else addView(Switch(context).apply {
+                text = if (enabled) "On" else "Off"
+                contentDescription = "Low Latency Mode"
+                minHeight = dp(48)
+                isChecked = enabled
+                isEnabled = ready && state.ldac == false
+                setOnCheckedChangeListener { _, checked -> setLowLatency(checked) }
+            }, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(label(
+                if (state.ldac == true) "Turn off LDAC to use Low Latency Mode."
+                else "Reduces audio delay for better audio and video synchronization.",
+                14, muted,
+            ))
         }
         card("LDAC") {
             val enabled = state.ldac
@@ -253,35 +288,60 @@ internal class SettingsScreen(
                 minHeight = dp(48)
                 isChecked = enabled
                 isEnabled = ready
-                setOnCheckedChangeListener { _, checked -> setLdac(checked) }
+                setOnCheckedChangeListener { _, checked ->
+                    setOnCheckedChangeListener(null)
+                    isChecked = enabled
+                    AlertDialog.Builder(context)
+                        .setTitle(if (checked) "Enable LDAC?" else "Disable LDAC?")
+                        .setMessage(if (checked) {
+                            "The earbuds will restart. LDAC disables dual-device connection, spatial audio and Low Latency Mode, and may change the available ANC controls. It can reduce battery life or cause audio stuttering."
+                        } else {
+                            "The earbuds will restart. Dual-device connection will be available again."
+                        })
+                        .setPositiveButton("Continue") { _, _ -> setLdac(checked) }
+                        .setNegativeButton("Cancel") { _, _ -> repaintControls() }
+                        .setOnCancelListener { repaintControls() }
+                        .show()
+                }
             }, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(label("Earbud setting. Audio codec use depends on your phone.", 13, muted))
         }
     }
 
-    private fun gestures(state: ScreenState, setGesture: (GestureSelection) -> Unit) {
-        content.addView(control("Read both earbuds’ gestures",
-            enabled = state.deviceName != null && !state.busy && state.gestureChoices.isNotEmpty(),
-            action = readGestures))
-        for (ear in Earbud.entries) card("${ear.label} earbud") {
+    private fun gestures(
+        state: ScreenState, setGesture: (GestureSelection) -> Unit, redraw: () -> Unit,
+    ) {
+        content.addView(segments(Earbud.entries.map { it.label }, gestureSide.ordinal,
+            listOf(true, true)) {
+            gestureSide = Earbud.entries[it]
+            redraw()
+        })
+        val ear = gestureSide
+        card("${ear.label} earbud") {
             for (gesture in listOf(Gesture.SINGLE_TAP, Gesture.DOUBLE_TAP, Gesture.TRIPLE_TAP, Gesture.HOLD)) {
                 val slot = GestureSlot(ear, gesture)
                 val id = state.assignments[ear]?.get(gesture)
                 val current = GestureAction.entries.firstOrNull { it.id == id }
                 val choices = state.gestureChoices[slot].orEmpty()
                 val action = current?.label ?: id?.let { "Unknown action ($it)" } ?: "Unavailable"
-                addView(label(gesture.label, 15, bold = true))
-                if (current != null && current in choices) {
-                    addView(control("$action  ▾", enabled = !state.busy) {
+                if (id != null && choices.isNotEmpty()) {
+                    addView(control("${gesture.label}\n$action  ▾", enabled = !state.busy) {
                         menu("${ear.label} · ${gesture.label}", choices.map { it.label }, choices.indexOf(current)) {
                             if (choices[it] != current) setGesture(GestureSelection(slot, choices[it]))
                         }
-                    })
+                    }.apply { gravity = Gravity.CENTER_VERTICAL or Gravity.START; setPadding(dp(12), 0, dp(12), 0) })
                 } else {
-                    addView(label(if (id == null) action else "$action · Read-only", 15, muted).apply {
-                        setPadding(0, dp(3), 0, dp(12))
-                    })
+                    addView(label(gesture.label, 15, bold = true))
+                    addView(label(if (id == null) action else "$action · Read-only", 14, muted))
                 }
             }
+            addView(control("Refresh assignments",
+                enabled = state.deviceName != null && !state.busy && state.gestureChoices.isNotEmpty(),
+                action = readGestures))
+        }
+        card("Call controls") {
+            addView(label("Double-tap · Answer / End a call", 15))
+            addView(label("Tap and hold · Decline a call", 15))
         }
     }
 
@@ -294,17 +354,43 @@ internal class SettingsScreen(
                 addView(control(label, enabled = !state.busy, action = connect))
             }
             if (state.deviceName != null) {
-                addView(control("Clear selection", enabled = !state.busy, action = clearSelection))
+                addView(control("Forget in LibreBuds", enabled = !state.busy) {
+                    AlertDialog.Builder(context).setTitle("Forget in LibreBuds?")
+                        .setMessage("Android will keep the earbuds paired.")
+                        .setPositiveButton("Forget") { _, _ -> clearSelection() }
+                        .setNegativeButton("Cancel", null).show()
+                })
             }
             addView(control("Refresh paired devices", enabled = !state.busy, action = refreshDevices))
             addView(control("Android Bluetooth settings", enabled = !state.busy, action = openBluetooth))
         }
-        card("Find Device") {
-            addView(label("Unsupported in this build", 14, muted))
-        }
         card("Device information") {
-            addView(label(state.deviceName ?: "Unavailable", 17))
-            if (state.deviceName != null) addView(label("Control connection · Bluetooth Classic", 14, muted))
+            addView(label(state.deviceModel ?: "Unavailable", 17))
+            if (state.deviceModel != null) {
+                val firmware = state.firmware
+                addView(label(when {
+                    firmware == null -> "Firmware · Unavailable"
+                    firmware.left == firmware.right -> "Firmware · ${firmware.left}"
+                    else -> "Firmware · Left ${firmware.left} / Right ${firmware.right}"
+                }, 14, muted))
+                addView(control("Rename in LibreBuds", enabled = !state.busy, action = rename))
+            }
+        }
+        card("Dual-device connection") {
+            addView(control("How to connect two devices") {
+                AlertDialog.Builder(context)
+                    .setTitle("Dual-device connection")
+                    .setMessage(
+                        "1. Pair the earbuds with your first device.\n" +
+                        "2. With both earbuds out of the case, hold both touch controls for three seconds.\n" +
+                        "3. Pair the second device.\n" +
+                        "4. Reconnect the first device in its Bluetooth settings.\n\n" +
+                        "Paired devices can reconnect automatically. Only one can play audio at a time. " +
+                        "Calls take priority. Pause playback on the first device before playing media on the second.\n\n" +
+                        "LDAC disables dual-device connection. Turning LDAC off restores it."
+                    )
+                    .setPositiveButton("Done", null).show()
+            })
         }
         card("Application settings") {
             addView(label("Appearance · Follows system", 16))
@@ -322,11 +408,18 @@ internal class SettingsScreen(
         content.addView(card, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
     }
 
-    private fun segments(labels: List<String>, selected: Int?, enabled: List<Boolean>, action: (Int) -> Unit) =
+    private fun segments(labels: List<String>, selected: Int?, enabled: List<Boolean>, icons: List<Int> = emptyList(), action: (Int) -> Unit) =
         row().apply {
             setPadding(0, dp(5), 0, 0)
             labels.forEachIndexed { index, text ->
-                addView(control(text, index == selected, enabled[index]) { action(index) }, weight())
+                addView(control(text, index == selected, enabled[index]) { action(index) }.apply {
+                    icons.getOrNull(index)?.let { icon ->
+                        val drawable = context.getDrawable(icon)?.mutate()
+                        drawable?.setTint(currentTextColor)
+                        drawable?.setBounds(0, 0, dp(16), dp(16))
+                        setCompoundDrawables(null, drawable, null, null)
+                    }
+                }, weight())
             }
         }
 

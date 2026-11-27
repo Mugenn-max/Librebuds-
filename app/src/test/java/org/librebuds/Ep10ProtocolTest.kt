@@ -301,5 +301,71 @@ class Ep10ProtocolTest {
             0xba, 0x74, 0xba, 0x8c, 0, 0xff, 0xba, 0x8c, 1, 0xff), output.toByteArray())
     }
 
+    @Test
+    fun firmwareReadDecodesReportedNibblesAndDecimalPatch() {
+        val output = ByteArrayOutputStream()
+        val protocol = Ep10Protocol(bytes(0xaa, 0x19, 1, 0x12, 0x17, 0x12, 0x17)
+            .inputStream(), output)
+        assertEquals(FirmwareVersions("1.2.23", "1.2.23"), protocol.readFirmware())
+        assertArrayEquals(bytes(0xba, 0x19), output.toByteArray())
+    }
+
+    @Test
+    fun lowLatencyRequiresAStateReportAfterItsAcknowledgement() {
+        for (enabled in listOf(false, true)) {
+            val flag = if (enabled) 1 else 0
+            val output = ByteArrayOutputStream()
+            val replies = bytes(0xaa, 0x74, 0, 0xaa, 0x24, 1, 0xaa, 0x23, flag)
+            val result = Ep10Protocol(replies.inputStream(), output).setLowLatency(enabled)
+            assertEquals(LowLatencyChange(enabled, LowLatencyOutcome.ACKNOWLEDGED), result)
+            assertArrayEquals(bytes(0xba, 0x74, 0xba, 0x24, flag), output.toByteArray())
+        }
+    }
+
+    @Test
+    fun lowLatencyWithLdacEnabledReadsStateWithoutWriting() {
+        val output = ByteArrayOutputStream()
+        val replies = bytes(0xaa, 0x74, 1, 0xaa, 0x23, 0,
+            0xaa, 0x80, 0, 0, 0, 0, 0, 0, 0)
+        val result = Ep10Protocol(replies.inputStream(), output).setLowLatency(true)
+        assertEquals(LowLatencyChange(false, LowLatencyOutcome.BLOCKED_BY_LDAC), result)
+        assertArrayEquals(bytes(0xba, 0x74, 0xba, 1), output.toByteArray())
+    }
+
+    @Test
+    fun eqWithSpatialAudioNeedsConsentBeforeAnyWrite() {
+        val output = ByteArrayOutputStream()
+        val protocol = Ep10Protocol(bytes(0xaa, 0x42, 2).inputStream(), output)
+        assertEquals(EqApplication.ConfirmationRequired(SpatialMode.CINEMA),
+            protocol.applyEqualizer(ep10EqPresets.first(), allowDisableSpatial = false))
+        assertArrayEquals(bytes(0xba, 0x42), output.toByteArray())
+    }
+
+    @Test
+    fun eqDoesNotWriteIfSpatialDisableCannotBeVerified() {
+        val output = ByteArrayOutputStream()
+        val replies = bytes(0xaa, 0x42, 1, 0xaa, 0x74, 0, 0xaa, 0x43, 1, 0xaa, 0x42, 1)
+        val result = Ep10Protocol(replies.inputStream(), output)
+            .applyEqualizer(ep10EqPresets.first(), allowDisableSpatial = true)
+        assertEquals(EqApplication.SpatialChangeFailed(SpatialMode.MUSIC), result)
+        assertArrayEquals(bytes(0xba, 0x42, 0xba, 0x74, 0xba, 0x43, 0, 0xba, 0x42),
+            output.toByteArray())
+    }
+
+    @Test
+    fun eqWritesOnlyAfterSpatialOffIsReadBack() {
+        val output = ByteArrayOutputStream()
+        val replies = bytes(0xaa, 0x42, 2, 0xaa, 0x74, 0, 0xaa, 0x43, 1, 0xaa, 0x42, 0,
+            0xaa, 0x30, 0, 0xaa, 0x31, 1, 0xaa, 0x30, 1, 0xaa, 0x42, 0)
+        val preset = ep10EqPresets.single { it.index == 1 }
+        val result = Ep10Protocol(replies.inputStream(), output)
+            .applyEqualizer(preset, allowDisableSpatial = true)
+        assertEquals(EqApplication.Applied(EqChange(1, true), SpatialMode.NORMAL), result)
+        val request = output.toByteArray()
+        assertArrayEquals(bytes(0xba, 0x42, 0xba, 0x74, 0xba, 0x43, 0, 0xba, 0x42,
+            0xba, 0x30, 0xba, 0x31, 1), request.copyOfRange(0, 14))
+        assertArrayEquals(bytes(0xba, 0x30, 0xba, 0x42), request.takeLast(4).toByteArray())
+    }
+
     private fun bytes(vararg values: Int): ByteArray = ByteArray(values.size) { values[it].toByte() }
 }
