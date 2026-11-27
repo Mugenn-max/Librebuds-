@@ -1,0 +1,103 @@
+# EP10 Pro protocol evidence
+
+Target hardware is the Baseus Bass EP10 Pro running V1.2.23.
+
+## Capture findings
+
+All three owner-provided Android H4 snoops were readable. BlueZ `btmon` decoded
+the SDP, L2CAP and RFCOMM traffic, and a local parser compared direction and
+payload lengths after stripping RFCOMM headers and FCS. Capture order below
+follows the submitted list.
+
+| Capture | RFCOMM DLCIs carrying control data | Relevant observations |
+| --- | --- | --- |
+| 1 | 2 | Startup, L/R/case battery, all three noise modes, custom ANC changes |
+| 2 | 2, 3 | Battery and startup repeats, ANC levels and environment selectors, LDAC query and change, EQ traffic |
+| 3 | 2, 3 | Reconnects and startup, battery and ANC readback, LDAC, gesture v2 and Find Device exchanges |
+
+SDP advertises Serial Port UUID `00001101-0000-1000-8000-00805f9b34fb`
+on RFCOMM server channel 1 over L2CAP PSM 3. DLCIs 2 and 3 both encode
+server channel 1 with opposite direction bits. Android resolves the channel
+by UUID. The HFP traffic on a different channel is unrelated.
+
+Application traffic uses `BA opcode [payload]` from phone to earbuds and
+`AA opcode [payload]` in the other direction. No application length or checksum
+bytes appear in the observed readback frames. RFCOMM has its own FCS, which
+Android handles below the socket API. The receiver consumes bytes by opcode
+length because socket reads can split or combine application frames. It ends
+the read with partial results if it encounters unknown framing instead of
+guessing a boundary inside a payload.
+
+The official app repeatedly sends `BA 02` early in a connection and receives
+`AA 02`. Case data can follow in a later unsolicited report. When opening
+the control screen, the app sends `BA 01` and receives a series of status
+reports, including battery and case. It also sends `BA 33`, `BA 35` and
+`BA 3B`; some reconnects show `BA 33` receiving its reply before `BA 01`.
+LibreBuds uses a reduced sequence, `BA 02` then `BA 33` after a valid battery
+response, with `BA 01` after ANC if case data is still missing. The owner confirmed the read-only build works on V1.2.23. Fields that never arrive stay
+unavailable after the foreground timeout.
+
+## Reference evidence and licensing
+
+| Reference | Reviewed revision | License evidence |
+| --- | --- | --- |
+| [baseus-desktop](https://github.com/elaxptr/baseus-desktop/tree/588f880b655a80387ee92bf1334023a9eaedbdb8) | `588f880b655a80387ee92bf1334023a9eaedbdb8` | [Full MIT license and copyright notice](https://github.com/elaxptr/baseus-desktop/blob/588f880b655a80387ee92bf1334023a9eaedbdb8/LICENSE) |
+| [B4S](https://github.com/hoan02/b4s/tree/8fd9ff989bcfdeeb54f0bef070475ab3dcbfe132) | `8fd9ff989bcfdeeb54f0bef070475ab3dcbfe132` | [README declares MIT](https://github.com/hoan02/b4s/blob/8fd9ff989bcfdeeb54f0bef070475ab3dcbfe132/README.md). No standalone license text or copyright notice was found in the tracked tree. |
+
+LibreBuds uses its own Kotlin implementation. The upstream sources are reference
+material. Preserve copyright and permission notices if importing MIT-licensed code.
+
+- baseus-desktop separates codecs by model. Its BP1 Pro notes report BLE GATT and
+  Classic SPP control and both bare and wrapped Classic traffic. Its BP1 Ultra
+  profile uses length and CRC framing. The Bowie MC1 notes show another model that
+  shares command families but differs in payloads. Its framing overview's SPP
+  wording is older than these model-specific observations.
+  [BP1 Pro](https://github.com/elaxptr/baseus-desktop/blob/588f880b655a80387ee92bf1334023a9eaedbdb8/docs/protocol/bp1-pro-anc.md)
+  [BP1 Ultra](https://github.com/elaxptr/baseus-desktop/blob/588f880b655a80387ee92bf1334023a9eaedbdb8/docs/protocol/bp1-ultra.md)
+  [Bowie MC1](https://github.com/elaxptr/baseus-desktop/blob/588f880b655a80387ee92bf1334023a9eaedbdb8/docs/protocol/bowie-mc1.md)
+- B4S's catalog marks EP10 Pro experimental. Its desktop profile selects BP1
+  family framing over BLE from a configuration dictionary, and its Android
+  source review instead reports an exact EP10 Pro name guard for Classic with
+  the unwrapped branch. The Android Classic code uses the standard SPP UUID.
+  A bare GATT notification is a complete message. An RFCOMM socket read can
+  split or combine messages. The EP10 Pro capture needs to resolve which
+  transport and frame boundaries are actually used.
+  [EP10 Pro profile](https://github.com/hoan02/b4s/blob/8fd9ff989bcfdeeb54f0bef070475ab3dcbfe132/src-tauri/catalog/models/bass-ep10-pro.json)
+  [Android transport review](https://github.com/hoan02/b4s/blob/8fd9ff989bcfdeeb54f0bef070475ab3dcbfe132/docs/protocol/android-transport-source.md)
+
+## Protocol verification table
+
+Capture confirmation records what the official app and earbuds exchanged.
+Hardware testing records what LibreBuds has demonstrated on a physical unit.
+Only the battery query, ANC query and startup state request are sent by the app.
+
+| Feature | Reference-derived expectation | Capture-confirmed on EP10 Pro V1.2.23 | LibreBuds hardware-tested |
+| --- | --- | --- | --- |
+| Control endpoint and framing | B4S Android analysis predicts Classic SPP and the unwrapped branch. baseus-desktop documents bare BP1 Pro framing over RFCOMM. | SDP UUID 1101, server channel 1, bare BA/AA, no application checksum observed. All three captures. | Connection confirmed by the owner. |
+| Bud batteries | B4S documents `BA 02` and a four-byte battery payload. | `BA 02` → `AA 02 64 00 64 01`. The middle and last bytes identify left and right. All three captures. | Left and right matched the Baseus app at 100%. Lower levels pending. |
+| Case battery and startup | BP1 notes identify `AA 27`. B4S describes `BA 01` as a state reread and also lists a separate case query. | `AA 27 64 00` arrives without a dedicated case query and in startup exchanges. All three captures. The second payload byte was always zero here. | Case matched the Baseus app at 100%. Lower levels pending. |
+| Current noise mode | B4S predicts `BA 33` / `AA 33` and documents a longer payload in parts of its implementation. | `BA 33` → four-byte `AA 33 mode parameter`: normal `00 FF`, ANC `01 xx`, transparency `02 FF`. All three captures. | Normal, ANC and Transparency individually confirmed. |
+| ANC changes and profiles | B4S documents `BA 34 mode parameter` and parameters `65`–`68` plus custom levels 1–5. | Observed custom levels and four environment selectors. `AA 34 01` is success followed by separate `AA 33` readback. Captures include `AA 34 0B` rejection. The exact UI action chronology is unavailable. | Pending |
+| LDAC | B4S predicts `BA 74` query and `BA 75 00/01` change. | `AA 74 00/01` and `AA 75 01` observed, including both requested values in captures 2 and 3. Codec restrictions still need an isolated test. | Pending |
+| Spatial audio and EQ | B4S interprets `AA 42` as spatial state. baseus-desktop maps it to EQ on BP1 Pro. | Capture 2 has independent `BA 42` / `AA 42` and `BA 30` / `AA 30` exchanges plus `BA 31` custom traffic. Exact preset and mode labels need an isolated test. | Pending |
+| Gestures | B4S's experimental EP10 Pro catalog selects legacy. | `AA 8B 01` advertises v2, and captures 2 and 3 contain v2 exchanges. Full mappings remain unresolved. | Pending |
+| Find Device | B4S predicts `BA 10` with side and start/stop payload. | Capture 3 contains `BA 10` / `AA 10` exchanges. Physical effects and side mapping await validation. | Pending |
+| Dynamic Sound, Bass Boost and Dynamic Balance | Reference family has a bass state opcode, with incomplete EP10 Pro coverage. | Settings cannot yet be assigned reliably from these captures. | Pending |
+
+The shared BP1 Pro and EP10 Pro command families support further comparison.
+Transport, framing, payload and feature behavior still need per-model validation
+before sharing a runtime profile.
+
+## Capture review
+
+Work from the original local files or extract the snoop file from a bugreport
+into a private temporary directory. In Wireshark or tshark, use the ACL
+connection and L2CAP setup to identify the earbud sessions. Inspect SDP,
+RFCOMM user-data channels, and ATT writes/notifications independently.
+Compare the startup exchange with recordings where one setting changes at a
+time. Record direction, relative ordering, framing, checksums if present,
+payload length, expected values, and firmware. Use synthetic, anonymized
+vectors for encoding and decoding tests, including split and coalesced reads.
+
+BP1 Pro compatibility requires matching transport, framing, and semantics for
+each feature. Reusing a codec requires evidence for both device profiles.
