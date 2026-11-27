@@ -25,6 +25,7 @@ class MainActivity : Activity() {
     private var timeout: Runnable? = null
     private var selected: Pair<BluetoothDevice, DeviceProfile>? = null
     private var snapshot = EarbudSettings()
+    private var equalizerIndex: Int? = null
     private var refreshOnResume = false
     private lateinit var panel: LinearLayout
     private lateinit var devices: LinearLayout
@@ -143,6 +144,12 @@ class MainActivity : Activity() {
             }
             selected?.takeIf { it in matches }?.let { (device, profile) ->
                 addNoiseControls(device, profile)
+                if (profile.eqPresets.isNotEmpty()) {
+                    heading("Equalizer presets")
+                    profile.eqPresets.forEach { preset ->
+                        button(preset.label) { runOperation(device, profile, preset = preset) }
+                    }
+                }
             }
         }
         button("Refresh paired devices") { renderDevices() }
@@ -153,20 +160,25 @@ class MainActivity : Activity() {
             button(setting.label) { runOperation(device, profile, setting) }
         }
         if (profile.noiseSettings.any { it.state.mode == NoiseMode.ANC }) {
-            devices.addView(TextView(this).apply {
-                text = "Noise cancellation"
-                isAccessibilityHeading = true
-                textSize = 18f
-                setPadding(0, dp(12), 0, 0)
-            })
+            heading("Noise cancellation")
             profile.noiseSettings.filter { it.state.mode == NoiseMode.ANC }.forEach { setting ->
                 button(setting.label) { runOperation(device, profile, setting) }
             }
         }
     }
 
+    private fun heading(label: String) {
+        devices.addView(TextView(this).apply {
+            text = label
+            isAccessibilityHeading = true
+            textSize = 18f
+            setPadding(0, dp(12), 0, 0)
+        })
+    }
+
     private fun runOperation(
         device: BluetoothDevice, profile: DeviceProfile, setting: NoiseSetting? = null,
+        preset: EqPreset? = null,
     ) {
         cancelConnection()
         val link = try {
@@ -181,19 +193,25 @@ class MainActivity : Activity() {
             return
         }
         selected = device to profile
-        displaySettings(if (setting == null) EarbudSettings() else snapshot.copy(noise = null))
+        val changeLabel = setting?.label ?: preset?.label
+        if (setting == null) equalizerIndex = null
+        displaySettings(when {
+            setting != null -> snapshot.copy(noise = null)
+            preset != null -> snapshot
+            else -> EarbudSettings()
+        })
         connection = link
         devices.removeAllViews()
-        status.text = if (setting == null) "Connecting and reading earbud settings…"
-            else "Applying and verifying ${setting.label}…"
+        status.text = if (changeLabel == null) "Connecting and reading earbud settings…"
+            else "Applying and verifying $changeLabel…"
         button("Cancel") {
             cancelConnection()
             renderDevices()
-            status.text = if (setting == null) "Settings read canceled."
+            status.text = if (changeLabel == null) "Settings read canceled."
                 else "Canceled. Refresh to check the setting on the earbuds."
         }
         val deadline = Runnable {
-            val message = if (setting == null) {
+            val message = if (changeLabel == null) {
                 "Read timed out. Make sure the earbuds are awake and nearby."
             } else {
                 "The change could not be verified. Refresh to check the setting on the earbuds."
@@ -206,10 +224,33 @@ class MainActivity : Activity() {
             val message = try {
                 link.connect()
                 val protocol = link.protocol(profile)
-                if (setting == null) {
+                if (preset != null) {
+                    val result = protocol.setEqualizer(preset)
+                    handler.post {
+                        if (connection === link) {
+                            equalizerIndex = result.reportedIndex
+                            displaySettings(snapshot)
+                        }
+                    }
+                    when {
+                        !result.accepted -> "The earbuds rejected the EQ change."
+                        result.reportedIndex != preset.index ->
+                            "The earbuds reported a different EQ preset."
+                        else -> "Verified on the earbuds: ${preset.label}."
+                    }
+                } else if (setting == null) {
                     protocol.readSettings { settings ->
                         handler.post {
                             if (connection === link) displaySettings(settings)
+                        }
+                    }
+                    if (profile.eqPresets.isNotEmpty()) {
+                        val index = protocol.readEqualizer()
+                        handler.post {
+                            if (connection === link) {
+                                equalizerIndex = index
+                                displaySettings(snapshot)
+                            }
                         }
                     }
                     "Settings read from the earbuds."
@@ -226,7 +267,7 @@ class MainActivity : Activity() {
                     }
                 }
             } catch (_: IOException) {
-                if (setting == null) {
+                if (changeLabel == null) {
                     "The Bluetooth connection or settings read failed. Close the Baseus app and try again."
                 } else {
                     "The change could not be verified. Refresh to check the setting on the earbuds."
@@ -242,13 +283,19 @@ class MainActivity : Activity() {
         snapshot = settings
         val unavailable = "Unavailable"
         fun battery(percent: Int?) = percent?.let { "$it%" } ?: unavailable
-        readback.text = listOf(
+        val presets = selected?.second?.eqPresets.orEmpty()
+        val eqLabel = equalizerIndex?.let { index ->
+            presets.firstOrNull { it.index == index }?.label ?: "Unrecognized preset ($index)"
+        }
+        val fields = listOf(
             "Last reported by the earbuds",
             "Left battery  ${battery(snapshot.left)}",
             "Right battery  ${battery(snapshot.right)}",
             "Case battery  ${battery(snapshot.case)}",
             "Noise mode  ${snapshot.noise?.label ?: unavailable}",
-        ).joinToString("\n")
+        )
+        readback.text = if (presets.isEmpty()) fields.joinToString("\n")
+            else (fields + "Equalizer  ${eqLabel ?: unavailable}").joinToString("\n")
     }
 
     private fun finishCheck(link: RfcommConnection, message: String) {

@@ -10,6 +10,7 @@ internal data class DeviceProfile(
     val endpoint: Endpoint,
     val protocol: (InputStream, OutputStream) -> DeviceProtocol,
     val noiseSettings: List<NoiseSetting>,
+    val eqPresets: List<EqPreset> = emptyList(),
 ) {
     fun matches(name: String?): Boolean =
         aliases.any { it.equals(name?.trim(), ignoreCase = true) }
@@ -25,6 +26,7 @@ internal val ep10Pro = DeviceProfile(
     endpoint = Endpoint.Rfcomm(UUID.fromString("00001101-0000-1000-8000-00805f9b34fb")),
     protocol = ::Ep10Protocol,
     noiseSettings = NoiseSetting.entries,
+    eqPresets = ep10EqPresets,
 )
 
 internal val supportedProfiles = listOf(ep10Pro)

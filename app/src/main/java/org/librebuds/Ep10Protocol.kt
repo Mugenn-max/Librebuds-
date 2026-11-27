@@ -61,6 +61,28 @@ internal class Ep10Protocol(
         return NoiseChange(queryNoise(), accepted = acknowledged == 1)
     }
 
+    override fun readEqualizer(): Int {
+        request(0x30)
+        return awaitReply { opcode, payload -> if (opcode == 0x30) payload[0] else null }
+    }
+
+    override fun setEqualizer(preset: EqPreset): EqChange {
+        require(preset in ep10EqPresets)
+        readEqualizer()
+        val payload = buildList {
+            add(preset.index)
+            preset.filters.forEach { filter ->
+                listOf(filter.frequency, filter.gain, filter.q, filter.type).forEach { word ->
+                    add(word and 0xff)
+                    add(word ushr 8)
+                }
+            }
+        }
+        request(0x31, *payload.toIntArray())
+        val acknowledged = awaitReply { opcode, data -> if (opcode == 0x31) data[0] else null }
+        return EqChange(readEqualizer(), accepted = acknowledged == 1)
+    }
+
     private fun queryNoise(): NoiseState {
         request(0x33)
         return awaitReply { opcode, payload -> if (opcode == 0x33) decodeNoise(payload) else null }
@@ -93,7 +115,7 @@ internal class Ep10Protocol(
         0x19 -> IntArray(5) { readByte() }
         0x21 -> IntArray(3) { readByte() }
         0x27, 0x33 -> IntArray(2) { readByte() }
-        0x23, 0x30, 0x34, 0x36, 0x42, 0x74, 0x8b -> intArrayOf(readByte())
+        0x23, 0x30, 0x31, 0x34, 0x36, 0x42, 0x74, 0x8b -> intArrayOf(readByte())
         0x80 -> IntArray(7) { readByte() }
         0x91 -> {
             val flag = readByte()

@@ -3,6 +3,8 @@ package org.librebuds
 internal interface DeviceProtocol {
     fun readSettings(publish: (EarbudSettings) -> Unit): EarbudSettings
     fun setNoise(setting: NoiseSetting): NoiseChange
+    fun readEqualizer(): Int
+    fun setEqualizer(preset: EqPreset): EqChange
 }
 
 internal data class NoiseChange(val reported: NoiseState, val accepted: Boolean)
@@ -29,3 +31,7 @@ internal enum class NoiseSetting(val label: String, val state: NoiseState) {
     CUSTOM_4("Custom 4", NoiseState(NoiseMode.ANC, 4)),
     CUSTOM_5("Custom 5", NoiseState(NoiseMode.ANC, 5)),
 }
+
+internal data class EqFilter(val frequency: Int, val gain: Int, val q: Int, val type: Int)
+internal data class EqPreset(val index: Int, val label: String, val filters: List<EqFilter>)
+internal data class EqChange(val reportedIndex: Int, val accepted: Boolean)

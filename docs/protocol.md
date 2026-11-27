@@ -81,7 +81,7 @@ noise query on that socket.
 | Current noise mode | B4S predicts `BA 33` / `AA 33` and documents a longer payload in parts of its implementation. | `BA 33` → four-byte `AA 33 mode parameter`: normal `00 FF`, ANC `01 xx`, transparency `02 FF`. All three captures. | Normal, ANC and Transparency individually confirmed. |
 | ANC changes and profiles | B4S documents `BA 34 mode parameter` and parameters `65`–`68` plus custom levels 1–5. | Observed custom levels and four environment selectors. `AA 34 01` is success followed by separate `AA 33` readback. Captures include `AA 34 0B` rejection. The exact UI action chronology is unavailable. | Owner verified Normal, Transparency, all four ANC profiles and all five custom levels with LDAC disabled. |
 | LDAC | B4S predicts `BA 74` query and `BA 75 00/01` change. | `AA 74 00/01` and `AA 75 01` observed, including both requested values in captures 2 and 3. Codec restrictions still need an isolated test. | Pending |
-| Spatial audio and EQ | B4S interprets `AA 42` as spatial state. baseus-desktop maps it to EQ on BP1 Pro. | Capture 2 has independent `BA 42` / `AA 42` and `BA 30` / `AA 30` exchanges. `BA 31` writes carried indices 00, 01, 03, 07–0A and six or seven filter tuples. `AA 31 01` acknowledged the writes, and a later `AA 30 0A` reported the last index. Exact preset labels, the remaining preset payload, and independent readback of custom filter values are unresolved. | Pending |
+| Spatial audio and EQ | B4S interprets `AA 42` as spatial state. baseus-desktop maps it to EQ on BP1 Pro. | Capture 2 has independent `BA 42` / `AA 42` and `BA 30` / `AA 30` exchanges. `BA 31` writes carried indices 00, 01, 03, 07–0A and six or seven filter tuples. `AA 31 01` acknowledged the writes, and a later `AA 30 0A` reported the last index. All seven preset payloads match the BP1 Pro reference byte for byte, supporting its labels. Custom filter readback remains unresolved. | Pending |
 | Gestures | B4S's experimental EP10 Pro catalog selects legacy. | `AA 8B 01` advertises v2, and captures 2 and 3 contain v2 exchanges. Full mappings remain unresolved. | Pending |
 | Find Device | B4S predicts `BA 10` with side and start/stop payload. | Capture 3 contains `BA 10` / `AA 10` exchanges. Physical effects and side mapping await validation. | Pending |
 | Dynamic Sound, Bass Boost and Dynamic Balance | Reference family has a bass state opcode, with incomplete EP10 Pro coverage. | Settings cannot yet be assigned reliably from these captures. | Pending |
@@ -110,6 +110,26 @@ or a rejection and shows the reported state. A missing reply or transport
 failure leaves the write outcome unverified. Writes are never retried
 automatically. The owner tested all eleven controls successfully on V1.2.23
 with LDAC disabled. Behavior with LDAC enabled still needs verification.
+
+## Equalizer presets
+
+Capture 2 contains all seven preset frames used by this build. The index and
+every filter byte matched the pinned B4S BP1 Pro catalog. LibreBuds sends
+`BA 30` to read the current preset. A user selection sends `BA 31`, the
+captured index, and six or seven eight-byte filter records. After `AA 31`,
+the app queries `BA 30` again to verify the reported index, including after
+a rejection. This verifies the selected preset index. Individual filter
+values have no confirmed readback path. Custom EQ remains pending.
+
+| Index | Preset label |
+| --- | --- |
+| 00 | Baseus Classic |
+| 01 | Deep Bass |
+| 03 | Hi-Fi Live |
+| 07 | Jazz |
+| 08 | Classical |
+| 09 | Treble Boost |
+| 0A | Acoustic |
 
 ## Capture review
 

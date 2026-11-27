@@ -1,0 +1,67 @@
+package org.librebuds
+
+// EP10 Pro V1.2.23 preset values observed in capture 2.
+internal val ep10EqPresets = listOf(
+    EqPreset(0, "Baseus Classic", listOf(
+        EqFilter(190, 62, 6, 1),
+        EqFilter(5100, 30, 40, 1),
+        EqFilter(2800, 100, 20, 1),
+        EqFilter(9000, 70, 60, 1),
+        EqFilter(130, 90, 5, 0),
+        EqFilter(9000, 170, 7, 2),
+        EqFilter(7500, 140, 40, 1),
+    )),
+    EqPreset(1, "Deep Bass", listOf(
+        EqFilter(5100, 50, 40, 1),
+        EqFilter(2800, 100, 20, 1),
+        EqFilter(9000, 70, 60, 1),
+        EqFilter(130, 90, 5, 0),
+        EqFilter(9000, 170, 7, 2),
+        EqFilter(7500, 160, 40, 1),
+    )),
+    EqPreset(3, "Hi-Fi Live", listOf(
+        EqFilter(100, 10, 6, 1),
+        EqFilter(5500, 30, 10, 1),
+        EqFilter(2800, 100, 20, 1),
+        EqFilter(8500, 20, 60, 1),
+        EqFilter(130, 90, 5, 0),
+        EqFilter(9000, 170, 7, 2),
+        EqFilter(7500, 160, 40, 1),
+    )),
+    EqPreset(7, "Jazz", listOf(
+        EqFilter(190, 90, 6, 1),
+        EqFilter(5100, 50, 40, 1),
+        EqFilter(2800, 140, 7, 1),
+        EqFilter(9000, 70, 60, 1),
+        EqFilter(130, 90, 5, 0),
+        EqFilter(9000, 170, 7, 2),
+        EqFilter(7500, 160, 40, 1),
+    )),
+    EqPreset(8, "Classical", listOf(
+        EqFilter(190, 90, 6, 1),
+        EqFilter(5100, 50, 40, 1),
+        EqFilter(3000, 130, 7, 1),
+        EqFilter(9000, 70, 60, 1),
+        EqFilter(130, 90, 5, 0),
+        EqFilter(9000, 170, 7, 2),
+        EqFilter(7500, 160, 40, 1),
+    )),
+    EqPreset(9, "Treble Boost", listOf(
+        EqFilter(190, 62, 6, 1),
+        EqFilter(5100, 50, 40, 1),
+        EqFilter(2800, 100, 20, 1),
+        EqFilter(9000, 70, 60, 1),
+        EqFilter(130, 90, 5, 0),
+        EqFilter(3000, 170, 7, 2),
+        EqFilter(7500, 160, 40, 1),
+    )),
+    EqPreset(10, "Acoustic", listOf(
+        EqFilter(190, 62, 6, 1),
+        EqFilter(5100, 50, 40, 1),
+        EqFilter(2800, 140, 10, 1),
+        EqFilter(9000, 70, 60, 1),
+        EqFilter(130, 60, 5, 0),
+        EqFilter(9000, 170, 7, 2),
+        EqFilter(7500, 160, 40, 1),
+    )),
+)

@@ -117,5 +117,39 @@ class Ep10ProtocolTest {
         assertArrayEquals(bytes(0xba, 0x33), output.toByteArray())
     }
 
+    @Test
+    fun encodesCapturedPresetsAndVerifiesTheirIndexes() {
+        val capturedWrites = listOf(
+            "ba 31 00 be 00 3e 00 06 00 01 00 ec 13 1e 00 28 00 01 00 f0 0a 64 00 14 00 01 00 28 23 46 00 3c 00 01 00 82 00 5a 00 05 00 00 00 28 23 aa 00 07 00 02 00 4c 1d 8c 00 28 00 01 00",
+            "ba 31 01 ec 13 32 00 28 00 01 00 f0 0a 64 00 14 00 01 00 28 23 46 00 3c 00 01 00 82 00 5a 00 05 00 00 00 28 23 aa 00 07 00 02 00 4c 1d a0 00 28 00 01 00",
+            "ba 31 03 64 00 0a 00 06 00 01 00 7c 15 1e 00 0a 00 01 00 f0 0a 64 00 14 00 01 00 34 21 14 00 3c 00 01 00 82 00 5a 00 05 00 00 00 28 23 aa 00 07 00 02 00 4c 1d a0 00 28 00 01 00",
+            "ba 31 07 be 00 5a 00 06 00 01 00 ec 13 32 00 28 00 01 00 f0 0a 8c 00 07 00 01 00 28 23 46 00 3c 00 01 00 82 00 5a 00 05 00 00 00 28 23 aa 00 07 00 02 00 4c 1d a0 00 28 00 01 00",
+            "ba 31 08 be 00 5a 00 06 00 01 00 ec 13 32 00 28 00 01 00 b8 0b 82 00 07 00 01 00 28 23 46 00 3c 00 01 00 82 00 5a 00 05 00 00 00 28 23 aa 00 07 00 02 00 4c 1d a0 00 28 00 01 00",
+            "ba 31 09 be 00 3e 00 06 00 01 00 ec 13 32 00 28 00 01 00 f0 0a 64 00 14 00 01 00 28 23 46 00 3c 00 01 00 82 00 5a 00 05 00 00 00 b8 0b aa 00 07 00 02 00 4c 1d a0 00 28 00 01 00",
+            "ba 31 0a be 00 3e 00 06 00 01 00 ec 13 32 00 28 00 01 00 f0 0a 8c 00 0a 00 01 00 28 23 46 00 3c 00 01 00 82 00 3c 00 05 00 00 00 28 23 aa 00 07 00 02 00 4c 1d a0 00 28 00 01 00",
+        )
+        assertEquals(ep10EqPresets.size, capturedWrites.size)
+        capturedWrites.forEach { captured ->
+            val expected = captured.split(" ").map { it.toInt(16) }.toIntArray()
+            val preset = ep10EqPresets.single { it.index == expected[2] }
+            val output = ByteArrayOutputStream()
+            val replies = bytes(0xaa, 0x30, 1, 0xaa, 0x31, 1, 0xaa, 0x30, preset.index)
+
+            val result = Ep10Protocol(replies.inputStream(), output).setEqualizer(preset)
+
+            assertEquals(EqChange(preset.index, accepted = true), result)
+            assertArrayEquals(bytes(0xba, 0x30, *expected, 0xba, 0x30), output.toByteArray())
+        }
+    }
+
+    @Test
+    fun rejectedPresetStillReadsTheActualIndex() {
+        val replies = bytes(0xaa, 0x30, 1, 0xaa, 0x31, 0, 0xaa, 0x30, 1)
+        val result = Ep10Protocol(replies.inputStream(), ByteArrayOutputStream())
+            .setEqualizer(ep10EqPresets.first())
+
+        assertEquals(EqChange(1, accepted = false), result)
+    }
+
     private fun bytes(vararg values: Int): ByteArray = ByteArray(values.size) { values[it].toByte() }
 }
