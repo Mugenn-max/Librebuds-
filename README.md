@@ -10,7 +10,7 @@ Lower battery percentages still need hardware verification.
 The noise-control build adds Normal, Transparency, and ANC selection through
 Adaptive, Indoor, Outdoor, Commuting, or Custom levels 1–5. It reads the
 setting back after the earbuds acknowledge a change and reports a rejection
-or a mismatch. These writes still need a hardware test with LibreBuds.
+or a mismatch. The owner verified every noise control on V1.2.23 with LDAC disabled.
 
 Pair your earbuds in Android Settings, close the Baseus app, then open
 LibreBuds and select the paired EP10 Pro. The app closes the connection
