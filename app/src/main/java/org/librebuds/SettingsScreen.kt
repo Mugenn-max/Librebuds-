@@ -30,6 +30,7 @@ internal data class ScreenState(
     val connectionHint: String,
     val pairedDevices: List<Pair<String, () -> Unit>>,
     val requestPermission: (() -> Unit)?,
+    val showBluetoothSettings: Boolean,
     val busy: Boolean,
     val batteries: EarbudSettings,
     val noiseSettings: List<NoiseSetting>,
@@ -86,7 +87,7 @@ internal class SettingsScreen(
         setBackgroundColor(surface)
         column().apply {
             setPadding(dp(20), dp(12), dp(20), dp(8))
-            addView(label("LibreBuds", 13, accent, bold = true))
+            addView(label(context.getString(R.string.app_name), 13, accent, bold = true))
             addView(title)
             addView(status)
             addView(cancelButton)
@@ -362,7 +363,9 @@ internal class SettingsScreen(
                 })
             }
             addView(control("Refresh paired devices", enabled = !state.busy, action = refreshDevices))
-            addView(control("Android Bluetooth settings", enabled = !state.busy, action = openBluetooth))
+            if (state.showBluetoothSettings) {
+                addView(control("Android Bluetooth settings", enabled = !state.busy, action = openBluetooth))
+            }
         }
         card("Device information") {
             addView(label(state.deviceModel ?: "Unavailable", 17))

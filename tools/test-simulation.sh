@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Run against this script's own Android emulator and an isolated ADB server.
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root"
+sdk="${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK}"
+gradle="${LIBREBUDS_GRADLE:-gradle}"
+abi="${LIBREBUDS_EMULATOR_ABI:-x86_64}"
+image="system-images;android-35;${LIBREBUDS_EMULATOR_TAG:-default};$abi"
+artifacts="${LIBREBUDS_SIM_ARTIFACTS:-$root/app/build/simulation-artifacts}"
+adb_port="${LIBREBUDS_ADB_PORT:-5038}"
+emulator_port="${LIBREBUDS_EMULATOR_PORT:-5580}"
+adb="$sdk/platform-tools/adb"
+emulator="$sdk/emulator/emulator"
+
+mkdir -p "$artifacts"
+"$gradle" --no-daemon testDebugUnitTest testSimulationUnitTest lintDebug lintSimulation assembleDebug assembleSimulation \
+    2>&1 | tee "$artifacts/build.log"
+
+apk="$root/app/build/outputs/apk/simulation/app-simulation.apk"
+aapt="$sdk/build-tools/34.0.0/aapt"
+permissions="$("$aapt" dump permissions "$apk")"
+if [[ "$permissions" != "package: org.librebuds.simulation" ]]; then
+    echo "Simulation APK has an unexpected package or permission" >&2
+    exit 1
+fi
+
+run_dir="$(mktemp -d)"
+export ANDROID_AVD_HOME="$run_dir/avd"
+export ANDROID_ADB_SERVER_PORT="$adb_port"
+export ADB_SERVER_SOCKET="tcp:127.0.0.1:$adb_port"
+export ANDROID_SDK_ROOT="$sdk"
+unset ANDROID_SERIAL
+mkdir -p "$ANDROID_AVD_HOME"
+
+# Avoid sharing an existing ADB server or emulator console.
+python3 - "$adb_port" "$emulator_port" <<'PY'
+import socket
+import sys
+for port in [int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[2]) + 1]:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", port))
+PY
+cleanup() {
+    if [[ -n "${emulator_pid:-}" ]]; then
+        kill "$emulator_pid" 2>/dev/null || true
+        wait "$emulator_pid" 2>/dev/null || true
+    fi
+    "$adb" -P "$adb_port" kill-server >/dev/null 2>&1 || true
+    rm -rf -- "$run_dir"
+}
+trap cleanup EXIT
+
+printf 'no\n' | "$sdk/cmdline-tools/cmdline-tools/bin/avdmanager" create avd \
+    --name librebuds-isolated --package "$image" --path "$ANDROID_AVD_HOME/librebuds.avd"
+"$adb" -P "$adb_port" --one-device librebuds-no-physical-usb start-server
+serial="emulator-$emulator_port"
+accel="auto"
+if [[ "$(uname -s)" == Linux && ! ( -r /dev/kvm && -w /dev/kvm ) ]]; then
+    accel="off"
+    export ANDROID_I_WANT_MY_TCG=yes
+fi
+"$emulator" -avd librebuds-isolated -port "$emulator_port" -no-window -no-audio \
+    -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -accel "$accel" \
+    >"$artifacts/emulator.log" 2>&1 &
+emulator_pid=$!
+
+boot_timeout="${LIBREBUDS_BOOT_TIMEOUT:-420}"
+deadline=$((SECONDS + boot_timeout))
+while [[ "$("$adb" -P "$adb_port" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" != "1" ]]; do
+    if (( SECONDS >= deadline )) || ! kill -0 "$emulator_pid" 2>/dev/null; then
+        echo "The isolated emulator did not boot. See $artifacts/emulator.log." >&2
+        exit 1
+    fi
+    sleep 2
+done
+"$adb" -P "$adb_port" -s "$serial" shell wm size 1080x1920
+"$adb" -P "$adb_port" -s "$serial" shell wm density 360
+python3 tools/ui_simulation.py --adb "$adb" --adb-port "$adb_port" --serial "$serial" \
+    --apk "$apk" --artifacts "$artifacts" 2>&1 | tee "$artifacts/ui.log"

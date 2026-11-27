@@ -200,6 +200,22 @@ from LibreBuds remains pending evidence that its duration can be bounded
 when Stop cannot reach the earbuds. Dynamic Sound and custom EQ need the
 targeted evidence in the [capture guide](targeted-captures.md).
 
+## Follow-up capture audit
+
+The existing sound exchanges show an acknowledgement from `AA 92`, then
+a separate `AA 91` report. Mode 01 carries a level byte. Modes 00 and 02 were
+observed without a level byte. No explicit matching query or official mode
+labels can be assigned from these logs. The gesture child replies `AA 8E`
+show list counts and values, but a child write and its readback are missing.
+The locator logs contain acknowledged start and stop packets; none records
+a timeout or audible state after a disconnect. The custom EQ logs still
+contain only labeled factory preset candidates. These gaps remain in the
+[targeted capture procedure](targeted-captures.md).
+
+Simulation scenarios use sanitized packet layouts. Passing simulation does
+not promote capture-confirmed or reference-derived behavior to hardware
+verification.
+
 ## Capture review
 
 Work from the original local files or extract the snoop file from a bugreport

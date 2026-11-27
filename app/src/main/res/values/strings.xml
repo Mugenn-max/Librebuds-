@@ -1,3 +1,4 @@
 <resources>
+    <string name="app_name">LibreBuds</string>
     <string name="eq_reset_flat">Reset to flat</string>
 </resources>

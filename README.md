@@ -63,3 +63,5 @@ See [protocol evidence](docs/protocol.md) and the
 LibreBuds is available under the [MIT License](LICENSE).
 
 See [release preparation](docs/release.md) for signing, distribution and verification.
+
+For an isolated emulator run and protocol simulation, see [local testing](docs/testing.md).

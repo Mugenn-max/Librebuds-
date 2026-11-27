@@ -15,6 +15,23 @@ android {
         versionName = "0.1.0"
     }
 
+    buildTypes {
+        create("simulation") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".simulation"
+            matchingFallbacks += "debug"
+        }
+    }
+
+    sourceSets {
+        for (variant in listOf("debug", "release")) {
+            getByName(variant) {
+                java.srcDir("src/physical/java")
+                manifest.srcFile("src/physical/AndroidManifest.xml")
+            }
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
