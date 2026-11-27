@@ -5,6 +5,9 @@ internal interface DeviceProtocol {
     fun setNoise(setting: NoiseSetting): NoiseChange
     fun readEqualizer(): Int
     fun setEqualizer(preset: EqPreset): EqChange
+    fun readSpatial(): SpatialMode
+    fun readLdac(): Boolean
+    fun setSpatial(mode: SpatialMode): SpatialChange
 }
 
 internal data class NoiseChange(val reported: NoiseState, val accepted: Boolean)
@@ -35,3 +38,15 @@ internal enum class NoiseSetting(val label: String, val state: NoiseState) {
 internal data class EqFilter(val frequency: Int, val gain: Int, val q: Int, val type: Int)
 internal data class EqPreset(val index: Int, val label: String, val filters: List<EqFilter>)
 internal data class EqChange(val reportedIndex: Int, val accepted: Boolean)
+
+internal enum class SpatialMode(val label: String) {
+    NORMAL("Normal"), MUSIC("Music"), CINEMA("Cinema"),
+}
+
+internal enum class SpatialOutcome { ACKNOWLEDGED, REJECTED, BLOCKED_BY_LDAC }
+
+internal data class SpatialChange(
+    val reported: SpatialMode,
+    val ldacEnabled: Boolean,
+    val outcome: SpatialOutcome,
+)

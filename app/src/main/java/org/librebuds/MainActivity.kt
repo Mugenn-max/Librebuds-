@@ -26,6 +26,8 @@ class MainActivity : Activity() {
     private var selected: Pair<BluetoothDevice, DeviceProfile>? = null
     private var snapshot = EarbudSettings()
     private var equalizerIndex: Int? = null
+    private var spatialMode: SpatialMode? = null
+    private var ldacEnabled: Boolean? = null
     private var refreshOnResume = false
     private lateinit var panel: LinearLayout
     private lateinit var devices: LinearLayout
@@ -144,6 +146,12 @@ class MainActivity : Activity() {
             }
             selected?.takeIf { it in matches }?.let { (device, profile) ->
                 addNoiseControls(device, profile)
+                if (profile.spatialModes.isNotEmpty()) {
+                    heading("Spatial audio")
+                    profile.spatialModes.forEach { mode ->
+                        button(mode.label) { runOperation(device, profile, spatial = mode) }
+                    }
+                }
                 if (profile.eqPresets.isNotEmpty()) {
                     heading("Equalizer presets")
                     profile.eqPresets.forEach { preset ->
@@ -178,7 +186,7 @@ class MainActivity : Activity() {
 
     private fun runOperation(
         device: BluetoothDevice, profile: DeviceProfile, setting: NoiseSetting? = null,
-        preset: EqPreset? = null,
+        preset: EqPreset? = null, spatial: SpatialMode? = null,
     ) {
         cancelConnection()
         val link = try {
@@ -193,11 +201,15 @@ class MainActivity : Activity() {
             return
         }
         selected = device to profile
-        val changeLabel = setting?.label ?: preset?.label
-        if (setting == null) equalizerIndex = null
+        val changeLabel = setting?.label ?: preset?.label ?: spatial?.let { "Spatial audio · ${it.label}" }
+        if (changeLabel == null || preset != null) equalizerIndex = null
+        if (changeLabel == null || spatial != null) {
+            spatialMode = null
+            ldacEnabled = null
+        }
         displaySettings(when {
             setting != null -> snapshot.copy(noise = null)
-            preset != null -> snapshot
+            changeLabel != null -> snapshot
             else -> EarbudSettings()
         })
         connection = link
@@ -224,7 +236,24 @@ class MainActivity : Activity() {
             val message = try {
                 link.connect()
                 val protocol = link.protocol(profile)
-                if (preset != null) {
+                if (spatial != null) {
+                    val result = protocol.setSpatial(spatial)
+                    handler.post {
+                        if (connection === link) {
+                            spatialMode = result.reported
+                            ldacEnabled = result.ldacEnabled
+                            displaySettings(snapshot)
+                        }
+                    }
+                    when {
+                        result.outcome == SpatialOutcome.BLOCKED_BY_LDAC ->
+                            "Turn off LDAC in the Baseus app to select Music or Cinema."
+                        result.outcome == SpatialOutcome.REJECTED ->
+                            "The earbuds rejected the spatial audio change."
+                        result.reported != spatial -> "The earbuds reported a different spatial audio mode."
+                        else -> "Verified spatial audio: ${spatial.label}."
+                    }
+                } else if (preset != null) {
                     val result = protocol.setEqualizer(preset)
                     handler.post {
                         if (connection === link) {
@@ -249,6 +278,22 @@ class MainActivity : Activity() {
                         handler.post {
                             if (connection === link) {
                                 equalizerIndex = index
+                                displaySettings(snapshot)
+                            }
+                        }
+                    }
+                    if (profile.spatialModes.isNotEmpty()) {
+                        val reportedSpatial = protocol.readSpatial()
+                        handler.post {
+                            if (connection === link) {
+                                spatialMode = reportedSpatial
+                                displaySettings(snapshot)
+                            }
+                        }
+                        val reportedLdac = protocol.readLdac()
+                        handler.post {
+                            if (connection === link) {
+                                ldacEnabled = reportedLdac
                                 displaySettings(snapshot)
                             }
                         }
@@ -287,15 +332,20 @@ class MainActivity : Activity() {
         val eqLabel = equalizerIndex?.let { index ->
             presets.firstOrNull { it.index == index }?.label ?: "Unrecognized preset ($index)"
         }
-        val fields = listOf(
+        val fields = mutableListOf(
             "Last reported by the earbuds",
             "Left battery  ${battery(snapshot.left)}",
             "Right battery  ${battery(snapshot.right)}",
             "Case battery  ${battery(snapshot.case)}",
             "Noise mode  ${snapshot.noise?.label ?: unavailable}",
         )
-        readback.text = if (presets.isEmpty()) fields.joinToString("\n")
-            else (fields + "Equalizer  ${eqLabel ?: unavailable}").joinToString("\n")
+        if (presets.isNotEmpty()) fields.add("Equalizer  ${eqLabel ?: unavailable}")
+        if (selected?.second?.spatialModes.orEmpty().isNotEmpty()) {
+            fields.add("Spatial audio  ${spatialMode?.label ?: unavailable}")
+            val codec = ldacEnabled?.let { if (it) "On" else "Off" } ?: unavailable
+            fields.add("LDAC  $codec")
+        }
+        readback.text = fields.joinToString("\n")
     }
 
     private fun finishCheck(link: RfcommConnection, message: String) {

@@ -11,6 +11,7 @@ internal data class DeviceProfile(
     val protocol: (InputStream, OutputStream) -> DeviceProtocol,
     val noiseSettings: List<NoiseSetting>,
     val eqPresets: List<EqPreset> = emptyList(),
+    val spatialModes: List<SpatialMode> = emptyList(),
 ) {
     fun matches(name: String?): Boolean =
         aliases.any { it.equals(name?.trim(), ignoreCase = true) }
@@ -27,6 +28,7 @@ internal val ep10Pro = DeviceProfile(
     protocol = ::Ep10Protocol,
     noiseSettings = NoiseSetting.entries,
     eqPresets = ep10EqPresets,
+    spatialModes = SpatialMode.entries,
 )
 
 internal val supportedProfiles = listOf(ep10Pro)

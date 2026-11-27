@@ -83,6 +83,44 @@ internal class Ep10Protocol(
         return EqChange(readEqualizer(), accepted = acknowledged == 1)
     }
 
+    override fun readSpatial(): SpatialMode {
+        request(0x42)
+        return awaitReply { opcode, payload ->
+            if (opcode == 0x42) {
+                when (payload[0]) {
+                    0 -> SpatialMode.NORMAL
+                    1 -> SpatialMode.MUSIC
+                    2 -> SpatialMode.CINEMA
+                    else -> throw IOException("Unsupported EP10 Pro spatial mode")
+                }
+            } else null
+        }
+    }
+
+    override fun readLdac(): Boolean {
+        request(0x74)
+        return awaitReply { opcode, payload ->
+            if (opcode == 0x74 && payload[0] in 0..1) payload[0] == 1 else null
+        }
+    }
+
+    override fun setSpatial(mode: SpatialMode): SpatialChange {
+        val ldac = readLdac()
+        if (ldac && mode != SpatialMode.NORMAL) {
+            return SpatialChange(readSpatial(), true, SpatialOutcome.BLOCKED_BY_LDAC)
+        }
+
+        val value = when (mode) {
+            SpatialMode.NORMAL -> 0
+            SpatialMode.MUSIC -> 1
+            SpatialMode.CINEMA -> 2
+        }
+        request(0x43, value)
+        val status = awaitReply { opcode, payload -> if (opcode == 0x43) payload[0] else null }
+        val outcome = if (status == 1) SpatialOutcome.ACKNOWLEDGED else SpatialOutcome.REJECTED
+        return SpatialChange(readSpatial(), ldac, outcome)
+    }
+
     private fun queryNoise(): NoiseState {
         request(0x33)
         return awaitReply { opcode, payload -> if (opcode == 0x33) decodeNoise(payload) else null }
@@ -115,7 +153,7 @@ internal class Ep10Protocol(
         0x19 -> IntArray(5) { readByte() }
         0x21 -> IntArray(3) { readByte() }
         0x27, 0x33 -> IntArray(2) { readByte() }
-        0x23, 0x30, 0x31, 0x34, 0x36, 0x42, 0x74, 0x8b -> intArrayOf(readByte())
+        0x23, 0x30, 0x31, 0x34, 0x36, 0x42, 0x43, 0x74, 0x8b -> intArrayOf(readByte())
         0x80 -> IntArray(7) { readByte() }
         0x91 -> {
             val flag = readByte()

@@ -81,10 +81,11 @@ noise query on that socket.
 | Current noise mode | B4S predicts `BA 33` / `AA 33` and documents a longer payload in parts of its implementation. | `BA 33` → four-byte `AA 33 mode parameter`: normal `00 FF`, ANC `01 xx`, transparency `02 FF`. All three captures. | Normal, ANC and Transparency individually confirmed. |
 | ANC changes and profiles | B4S documents `BA 34 mode parameter` and parameters `65`–`68` plus custom levels 1–5. | Observed custom levels and four environment selectors. `AA 34 01` is success followed by separate `AA 33` readback. Captures include `AA 34 0B` rejection. The exact UI action chronology is unavailable. | Owner verified Normal, Transparency, all four ANC profiles and all five custom levels with LDAC disabled. |
 | LDAC | B4S predicts `BA 74` query and `BA 75 00/01` change. | `AA 74 00/01` and `AA 75 01` observed, including both requested values in captures 2 and 3. Codec restrictions still need an isolated test. | Pending |
-| EQ presets | B4S interprets `AA 42` as spatial state. baseus-desktop maps it to EQ on BP1 Pro. | Capture 2 has independent `BA 42` / `AA 42` and `BA 30` / `AA 30` exchanges. `BA 31` writes carried indices 00, 01, 03, 07–0A and six or seven filter tuples. `AA 31 01` acknowledged the writes, and a later `AA 30 0A` reported the last index. All seven preset payloads match the BP1 Pro reference byte for byte, supporting its labels. Custom filter readback remains unresolved. | Owner verified all seven presets and persistence after refresh on V1.2.23. |
+| EQ presets | B4S identifies `BA 30` / `AA 30` for preset index and `BA 31` for the filter data. | Capture 2 has independent preset index and filter write exchanges. `BA 31` writes carried indices 00, 01, 03, 07–0A and six or seven filter tuples. `AA 31 01` acknowledged the writes, and a later `AA 30 0A` reported the last index. All seven preset payloads match the BP1 Pro reference byte for byte, supporting its labels. Custom filter readback remains unresolved. | Owner verified all seven presets and persistence after refresh on V1.2.23. |
 | Gestures | B4S's experimental EP10 Pro catalog selects legacy. | `AA 8B 01` advertises v2, and captures 2 and 3 contain v2 exchanges. Full mappings remain unresolved. | Pending |
 | Find Device | B4S predicts `BA 10` with side and start/stop payload. | Capture 3 contains `BA 10` / `AA 10` exchanges. Physical effects and side mapping await validation. | Pending |
-| Dynamic Sound, Bass Boost and Dynamic Balance | Reference family has a bass state opcode, with incomplete EP10 Pro coverage. | Settings cannot yet be assigned reliably from these captures. | Pending |
+| Spatial audio | B4S maps values 00/01/02 to Normal/Music/Cinema and treats `AA 43` as status. | `BA 42` / `AA 42` read state. `BA 43 00/01/02` writes, and `AA 43 01` acknowledges success. Capture 1 shows two Music requests rejected with `0B` during an LDAC-enabled session. | Pending |
+| Dynamic Sound, Bass Boost and Dynamic Balance | Reference family has a bass state opcode, with incomplete EP10 Pro coverage. | Captures 2 and 3 show `BA 92` / `AA 92` and short and long `AA 91` reports. Neither the per-setting labels nor the full readback contract are established. | Pending |
 
 The shared BP1 Pro and EP10 Pro command families support further comparison.
 Transport, framing, payload and feature behavior still need per-model validation
@@ -130,6 +131,19 @@ values have no confirmed readback path. Custom EQ remains pending.
 | 08 | Classical |
 | 09 | Treble Boost |
 | 0A | Acoustic |
+
+## Spatial audio and LDAC
+
+The APK reads spatial mode with `BA 42` and LDAC configuration with `BA 74`.
+Before a user-requested spatial write, it queries LDAC on the same connection.
+It blocks Music and Cinema while the earbuds report LDAC enabled. Music
+rejection was observed in capture 1. Applying the same restriction to Cinema
+is based on the reference app's codec guard and remains unverified on hardware.
+The app does not change LDAC when selecting a spatial mode. After any spatial
+write acknowledgement it reads back with `BA 42`, including after a rejection.
+The displayed LDAC value describes the earbud setting reported by `AA 74`,
+not the codec negotiated by Android audio. LDAC changes in the capture were
+verified after reconnect, so toggling awaits reconnect-aware verification.
 
 ## Capture review
 

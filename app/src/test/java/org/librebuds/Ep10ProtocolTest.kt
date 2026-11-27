@@ -151,5 +151,43 @@ class Ep10ProtocolTest {
         assertEquals(EqChange(1, accepted = false), result)
     }
 
+    @Test
+    fun spatialWritesUseCapturedValuesAndConfirmTheReportedMode() {
+        listOf(0 to SpatialMode.NORMAL, 1 to SpatialMode.MUSIC, 2 to SpatialMode.CINEMA)
+            .forEach { (value, mode) ->
+                val output = ByteArrayOutputStream()
+                val replies = bytes(0xaa, 0x74, 0, 0xaa, 0x43, 1, 0xaa, 0x42, value)
+
+                val result = Ep10Protocol(replies.inputStream(), output).setSpatial(mode)
+
+                assertEquals(SpatialChange(mode, false, SpatialOutcome.ACKNOWLEDGED), result)
+                assertArrayEquals(bytes(0xba, 0x74, 0xba, 0x43, value, 0xba, 0x42), output.toByteArray())
+            }
+    }
+
+    @Test
+    fun spatialGuardUsesLiveLdacStateWithoutWriting() {
+        listOf(SpatialMode.MUSIC, SpatialMode.CINEMA).forEach { mode ->
+            val output = ByteArrayOutputStream()
+            val replies = bytes(0xaa, 0x74, 1, 0xaa, 0x42, 0)
+
+            val result = Ep10Protocol(replies.inputStream(), output).setSpatial(mode)
+
+            assertEquals(SpatialChange(SpatialMode.NORMAL, true, SpatialOutcome.BLOCKED_BY_LDAC), result)
+            assertArrayEquals(bytes(0xba, 0x74, 0xba, 0x42), output.toByteArray())
+        }
+    }
+
+    @Test
+    fun spatialRejectionReturnsTheActualMode() {
+        val output = ByteArrayOutputStream()
+        val replies = bytes(0xaa, 0x74, 0, 0xaa, 0x43, 0x0b, 0xaa, 0x42, 0)
+
+        val result = Ep10Protocol(replies.inputStream(), output).setSpatial(SpatialMode.MUSIC)
+
+        assertEquals(SpatialChange(SpatialMode.NORMAL, false, SpatialOutcome.REJECTED), result)
+        assertArrayEquals(bytes(0xba, 0x74, 0xba, 0x43, 1, 0xba, 0x42), output.toByteArray())
+    }
+
     private fun bytes(vararg values: Int): ByteArray = ByteArray(values.size) { values[it].toByte() }
 }
