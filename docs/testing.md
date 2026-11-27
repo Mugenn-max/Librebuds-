@@ -32,6 +32,8 @@ APK stays off the emulator. Test output goes to
 `app/build/simulation-artifacts/` by default. It includes Gradle output,
 emulator and test logs, and screenshots. A UI failure also retains the
 current screenshot, accessibility hierarchy and recent isolated logcat.
+Set `LIBREBUDS_VISUAL_REVIEW=1` for a shorter compact dark-mode capture of
+Home, Sound, Gestures, Device and the custom EQ editor.
 Correct failures and rerun the same command. Use hardware acceleration on
 hosts that provide it. On Linux the runner checks for usable `/dev/kvm`
 before building. An explicit `LIBREBUDS_ALLOW_SOFTWARE_EMULATION=1` opts
@@ -52,8 +54,8 @@ gradle --no-daemon testDebugUnitTest testSimulationUnitTest lintDebug lintSimula
 
 Robolectric is restricted to simulation tests and runs the activity
 against the in-memory backend with Android resources. It covers selection
-and gesture persistence, EQ conflict cancellation, and visibility of the
-custom intensity control. The emulator run remains the check for
+and gesture persistence, EQ conflict cancellation, visibility of the
+custom intensity control, and saving and reopening a local EQ profile. The emulator run remains the check for
 real Android layout, touch input, process restarts, and screenshots.
 
 ## Verified host setup

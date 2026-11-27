@@ -1,9 +1,9 @@
 <resources>
-    <color name="surface">#101A18</color>
-    <color name="elevated">#1C2825</color>
+    <color name="surface">#1C1A18</color>
+    <color name="elevated">#24201D</color>
     <color name="ink">#E1F0EA</color>
     <color name="muted">#B0C7BF</color>
-    <color name="primary">#76D9C9</color>
+    <color name="primary">#FFAC91</color>
     <color name="selected_surface">#22554B</color>
     <color name="selected_ink">#C6F9EC</color>
 </resources>

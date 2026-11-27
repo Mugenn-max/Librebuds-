@@ -1,7 +1,6 @@
 package org.librebuds
 
-import android.app.Activity
-import android.app.AlertDialog
+import androidx.activity.ComponentActivity
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -10,7 +9,7 @@ import android.view.WindowInsets
 import java.io.IOException
 import kotlin.concurrent.thread
 
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var connection: DeviceLink? = null
     private var timeout: Runnable? = null
@@ -31,7 +30,6 @@ class MainActivity : Activity() {
     private val backend by lazy { createBackend(this) }
     private lateinit var screen: SettingsScreen
     private var section = Section.HOME
-    private val status get() = screen.status
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,7 +45,7 @@ class MainActivity : Activity() {
                 selected?.let { runOperation(it, latency = value) }
             },
             rename = ::renameAlias,
-            openCustomEq = { CustomEqLibrary(this, preferences).open() },
+            eqLibrary = CustomEqLibrary(preferences),
             readGestures = { selected?.let { runOperation(it, readGestures = true) } },
             refreshDevices = ::restoreAndSync,
             clearSelection = {
@@ -55,13 +53,13 @@ class MainActivity : Activity() {
                 preferences.edit().remove("selected_earbuds").apply()
                 lastAncSetting = null
                 gestureAssignments.clear()
-                status.text = ""
+                screen.statusText = ""
                 renderDevices()
             },
             openBluetooth = backend::openSystemSettings,
             cancel = {
                 cancelConnection()
-                status.text = "Canceled. Refresh to check the settings on the earbuds."
+                screen.statusText = "Canceled. Refresh to check the settings on the earbuds."
                 renderDevices()
             },
         )
@@ -103,7 +101,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Uses the platform permission callback")
     override fun onRequestPermissionsResult(
-        requestCode: Int, permissions: Array<out String>, grantResults: IntArray,
+        requestCode: Int, permissions: Array<String>, grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 1) restoreAndSync()
@@ -121,24 +119,13 @@ class MainActivity : Activity() {
     private fun renameAlias() {
         val (device, profile) = selected ?: return
         val key = "alias_${device}"
-        val name = android.widget.EditText(this).apply {
-            setSingleLine()
-            setText(preferences.getString(key, ""))
-            hint = profile.displayName
+        screen.editName(preferences.getString(key, "").orEmpty(), profile.displayName) { value ->
+            val alias = value.trim().take(40)
+            preferences.edit().apply {
+                if (alias.isEmpty()) remove(key) else putString(key, alias)
+            }.apply()
+            renderDevices()
         }
-        AlertDialog.Builder(this)
-            .setTitle("Rename in LibreBuds")
-            .setMessage("This name is saved on this phone.")
-            .setView(name)
-            .setPositiveButton("Save") { _, _ ->
-                val alias = name.text.toString().trim().take(40)
-                preferences.edit().apply {
-                    if (alias.isEmpty()) remove(key) else putString(key, alias)
-                }.apply()
-                renderDevices()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
     }
 
     private fun renderDevices() {
@@ -211,7 +198,7 @@ class MainActivity : Activity() {
         val link = try {
             backend.open(target)
         } catch (_: IOException) {
-            status.text = "Couldn’t open a Bluetooth connection."
+            screen.statusText = "Couldn’t open a Bluetooth connection."
             return
         } catch (_: SecurityException) {
             renderDevices()
@@ -242,7 +229,7 @@ class MainActivity : Activity() {
             else -> EarbudSettings()
         })
         connection = link
-        status.text = if (changeLabel == null) "Connecting and reading earbud settings…"
+        screen.statusText = if (changeLabel == null) "Connecting and reading earbud settings…"
             else "Applying and verifying $changeLabel…"
         renderDevices()
         val deadline = Runnable {
@@ -300,7 +287,7 @@ class MainActivity : Activity() {
                     }
                     handler.post {
                         if (connection === link) {
-                            status.text = "Reconnecting to verify LDAC…"
+                            screen.statusText = "Reconnecting to verify LDAC…"
                             handler.postDelayed({
                                 if (connection === link) {
                                     runOperation(target,
@@ -356,15 +343,10 @@ class MainActivity : Activity() {
                                 if (connection === link) {
                                     spatialMode = result.spatial
                                     finishCheck(link, "")
-                                    AlertDialog.Builder(this)
-                                        .setTitle("Spatial audio is on")
-                                        .setMessage("Turn off spatial audio to apply ${preset.label}?")
-                                        .setPositiveButton("Turn off and apply") { _, _ ->
-                                            runOperation(target, preset = preset,
-                                                allowDisableSpatial = true)
-                                        }
-                                        .setNegativeButton("Cancel", null)
-                                        .show()
+                                    screen.confirm("Spatial audio is on",
+                                        "Turn off spatial audio to apply ${preset.label}?", "Turn off and apply") {
+                                        runOperation(target, preset = preset, allowDisableSpatial = true)
+                                    }
                                 }
                             }
                             return@thread
@@ -407,7 +389,7 @@ class MainActivity : Activity() {
                 if (!connected && isSettingsSync && retryRead) {
                     handler.post {
                         if (connection === link) {
-                            status.text = "Retrying the Bluetooth connection…"
+                            screen.statusText = "Retrying the Bluetooth connection…"
                             handler.postDelayed({
                                 if (connection === link) {
                                     runOperation(target, readGestures = readGestures, retryRead = false)
@@ -475,7 +457,7 @@ class MainActivity : Activity() {
         if (connection !== link) return
         cancelConnection()
         renderDevices()
-        status.text = message
+        screen.statusText = message
     }
 
     private fun cancelConnection() {

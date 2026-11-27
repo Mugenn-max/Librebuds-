@@ -2,6 +2,7 @@
 """Drive the simulation package on a dedicated emulator; retain screenshots and failure evidence."""
 
 import argparse
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -33,14 +34,33 @@ class Driver:
         return self.adb("exec-out", "cat", "/sdcard/librebuds-window.xml")
 
     def nodes(self):
-        return list(ET.fromstring(self.dump()).iter("node"))
+        tree = ET.fromstring(self.dump())
+        self.parents = {child: parent for parent in tree.iter("node") for child in parent}
+        return list(tree.iter("node"))
 
     def find(self, text, nodes, **attributes):
         expected = " ".join(text.split()).casefold()
-        return next((node for node in nodes
-                     if " ".join(node.get("text", "").split()).casefold() == expected
-                     and all(node.get(key) == value for key, value in attributes.items())), None)
-
+        for node in sorted(nodes, key=lambda candidate: candidate.get("clickable") != "true"):
+            for field in ("text", "content-desc"):
+                raw = node.get(field, "")
+                candidates = [raw, *raw.splitlines(), *raw.split(", ")]
+                if not any(" ".join(value.split()).casefold() == expected for value in candidates):
+                    continue
+                # Compose exports the label and a radio control's state on separate nodes.
+                control = node
+                while control.get("clickable") != "true" and control.get("checkable") != "true":
+                    parent = self.parents.get(control)
+                    if parent is None or parent.get("scrollable") == "true":
+                        break
+                    control = parent
+                if control.get("clickable") != "true" and control.get("checkable") != "true":
+                    control = node
+                actual = control.attrib.copy()
+                if actual.get("checked") == "true":
+                    actual["selected"] = "true"
+                if all(actual.get(key) == value for key, value in attributes.items()):
+                    return control
+        return None
     def wait(self, text, timeout=20):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -72,7 +92,10 @@ class Driver:
                 if visible == previous:
                     break
                 previous = visible
-                region = next(node for node in nodes if node.get("scrollable") == "true")
+                region = next((node for node in nodes if node.get("scrollable") == "true"), None)
+                if region is None:
+                    time.sleep(0.25)
+                    continue
                 left, top, right, bottom = map(int, re.findall(r"\d+", region.get("bounds", "")))
                 x = str((left + right) // 2)
                 edges = [bottom - 60, top + 60][::direction]
@@ -132,6 +155,11 @@ def exercise(driver):
     driver.tap("Turn off and apply")
     driver.wait("Verified on the earbuds: Deep Bass.")
     driver.screenshot("sound")
+    driver.tap_node(driver.scroll_to("Customizable EQ"))
+    driver.tap("New profile")
+    driver.wait("Edit curve")
+    driver.screenshot("equalizer")
+    driver.tap("Close")
 
     latency = driver.scroll_to("Low Latency Mode")
     assert latency is not None
@@ -160,7 +188,7 @@ def exercise(driver):
 
     driver.launch("FIRST_CONNECT_FAILURE")
     driver.wait("Settings read from the earbuds.")
-    driver.wait("Custom 1")
+    driver.scroll_to("Active level 1")
     driver.tap("Gestures")
     driver.tap("Right")
     driver.scroll_to("Single tap\nPlay / pause  ▾")
@@ -191,6 +219,37 @@ def exercise(driver):
     driver.tap("Sound")
     driver.scroll_to("Low Latency Mode")
     driver.screenshot("sound-compact-dark")
+    driver.tap_node(driver.scroll_to("Customizable EQ"))
+    driver.tap("New profile")
+    driver.wait("Edit curve")
+    driver.wait("Save")
+    driver.screenshot("equalizer-compact-dark")
+
+
+def visual_review(driver):
+    driver.adb("shell", "wm", "size", "720x1280")
+    driver.adb("shell", "wm", "density", "320")
+    driver.adb("shell", "cmd", "uimode", "night", "yes")
+    driver.launch()
+    driver.tap("Device")
+    driver.tap("Baseus Bass EP10 Pro")
+    driver.wait("Settings read from the earbuds.")
+    driver.screenshot("device-dark")
+    driver.tap("Home")
+    driver.wait("80%")
+    driver.screenshot("home-dark")
+    driver.tap("Sound")
+    driver.screenshot("sound-dark")
+    driver.tap_node(driver.scroll_to("Customizable EQ"))
+    driver.tap("New profile")
+    driver.wait("Edit curve")
+    driver.screenshot("equalizer-dark")
+    driver.tap("Close")
+    driver.tap("Gestures")
+    driver.wait("Left earbud")
+    driver.screenshot("gestures-dark")
+    driver.scroll_to("Call controls")
+    driver.screenshot("call-controls-dark")
 
 
 def main():
@@ -208,11 +267,17 @@ def main():
     try:
         driver.adb("install", "-r", str(args.apk), timeout=90)
         driver.adb("shell", "pm", "clear", PACKAGE)
-        exercise(driver)
+        if os.environ.get("LIBREBUDS_VISUAL_REVIEW") == "1":
+            visual_review(driver)
+        else:
+            exercise(driver)
     except (AssertionError, subprocess.SubprocessError, ET.ParseError, StopIteration):
         driver.diagnose()
         raise
-    print("Simulated EP10 Pro UI scenarios passed")
+    if os.environ.get("LIBREBUDS_VISUAL_REVIEW") == "1":
+        print("Compact dark visual review captured")
+    else:
+        print("Simulated EP10 Pro UI scenarios passed")
 
 
 if __name__ == "__main__":

@@ -1,133 +1,54 @@
 package org.librebuds
 
-import android.app.AlertDialog
-import android.content.Context
 import android.content.SharedPreferences
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.view.MotionEvent
-import android.view.View
-import android.widget.ArrayAdapter
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.SeekBar
-import android.widget.Spinner
-import android.widget.TextView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 import kotlin.math.roundToInt
 
-/** Local drafts. No device operations are performed by this editor. */
-internal class CustomEqLibrary(
-    private val context: Context,
-    private val preferences: SharedPreferences,
-) {
-    private data class Profile(val id: String, val name: String, val gains: List<Int>)
+internal val frequencies = listOf(100, 200, 400, 800, 1000, 3000, 6000, 10000)
 
-    fun open() {
-        val profiles = load()
-        val names = listOf("New profile") + profiles.map { it.name }
-        AlertDialog.Builder(context)
-            .setTitle("Customizable EQ · Local profiles")
-            .setItems(names.toTypedArray()) { _, position -> edit(profiles.getOrNull(position - 1)) }
-            .setNegativeButton("Close", null)
-            .show()
+internal class CustomEqLibrary(private val preferences: SharedPreferences) {
+    data class Profile(val id: String, val name: String, val gains: List<Int>)
+
+    fun update(id: String?, name: String, gains: List<Int>) {
+        val updated = Profile(id ?: UUID.randomUUID().toString(), name, gains)
+        val profiles = load().toMutableList()
+        val index = profiles.indexOfFirst { it.id == updated.id }
+        if (index < 0) profiles.add(updated) else profiles[index] = updated
+        save(profiles)
     }
 
-    private fun edit(profile: Profile?) {
-        val gains = (profile?.gains ?: List(frequencies.size) { 0 }).toIntArray()
-        val name = EditText(context).apply {
-            hint = "Profile name"
-            setSingleLine()
-            setText(profile?.name.orEmpty())
-        }
-        val hint = TextView(context).apply {
-            text = "Draft stored on this phone. Applying custom filters to the earbuds is pending verification."
-        }
-        val band = Spinner(context).apply {
-            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item,
-                frequencies.map { "$it Hz" })
-            contentDescription = "Frequency band"
-        }
-        val slider = SeekBar(context).apply {
-            min = -6
-            max = 6
-            contentDescription = "Band gain in decibels"
-        }
-        val value = TextView(context)
-        fun showBand(index: Int) {
-            slider.progress = gains[index]
-            value.text = "${frequencies[index]} Hz · ${gains[index]} dB"
-        }
-        val graph = GainGraph(context, gains) { index ->
-            band.setSelection(index)
-            showBand(index)
-        }
-        band.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                showBand(position)
-            }
-        }
-        slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onStartTrackingTouch(bar: SeekBar) = Unit
-            override fun onStopTrackingTouch(bar: SeekBar) = Unit
-            override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
-                if (!fromUser) return
-                val index = band.selectedItemPosition.coerceAtLeast(0)
-                gains[index] = progress
-                showBand(index)
-                graph.invalidate()
-            }
-        })
-        val body = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(8), dp(18), dp(8))
-            addView(hint)
-            addView(name)
-            addView(graph, LinearLayout.LayoutParams(-1, dp(176)))
-            addView(band)
-            addView(value)
-            addView(slider)
-            addView(Button(context).apply {
-                text = context.getString(R.string.eq_reset_flat)
-                setOnClickListener {
-                    gains.fill(0)
-                    showBand(band.selectedItemPosition.coerceAtLeast(0))
-                    graph.invalidate()
-                }
-            })
-        }
-        val builder = AlertDialog.Builder(context).setTitle("Custom EQ profile")
-            .setView(android.widget.ScrollView(context).apply { addView(body) })
-            .setPositiveButton("Save", null)
-            .setNegativeButton("Cancel", null)
-        if (profile != null) builder.setNeutralButton("Delete") { _, _ ->
-            AlertDialog.Builder(context).setTitle("Delete ${profile.name}?")
-                .setPositiveButton("Delete") { _, _ -> save(load().filterNot { it.id == profile.id }); open() }
-                .setNegativeButton("Cancel") { _, _ -> open() }.show()
-        }
-        val dialog = builder.show()
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val title = name.text.toString().trim().take(48)
-            if (title.isEmpty()) {
-                name.error = "Enter a profile name"
-                return@setOnClickListener
-            }
-            val updated = Profile(profile?.id ?: UUID.randomUUID().toString(), title, gains.toList())
-            val all = load().toMutableList()
-            val index = all.indexOfFirst { it.id == updated.id }
-            if (index < 0) all.add(updated) else all[index] = updated
-            save(all)
-            dialog.dismiss()
-            open()
-        }
-        showBand(0)
-    }
+    fun remove(id: String) = save(load().filterNot { it.id == id })
 
-    private fun load(): List<Profile> = try {
+    fun load(): List<Profile> = try {
         val data = JSONArray(preferences.getString("custom_eq_library", "[]") ?: "[]")
         List(data.length()) { index ->
             val profile = data.getJSONObject(index)
@@ -148,80 +69,192 @@ internal class CustomEqLibrary(
         preferences.edit().putString("custom_eq_library", data.toString()).apply()
     }
 
-    private fun dp(value: Int) = (context.resources.displayMetrics.density * value).roundToInt()
+}
 
-    private class GainGraph(context: Context, private val gains: IntArray, val update: (Int) -> Unit) :
-        View(context) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val muted = context.getColor(R.color.muted)
-        private val accent = context.getColor(R.color.primary)
-        private val density = resources.displayMetrics.density
-        private val left get() = 32 * density
-        private val top get() = 14 * density
-        private val span get() = (width - left - 12 * density).coerceAtLeast(1f)
-        private val depth get() = (height - top - 25 * density).coerceAtLeast(1f)
-        private var dragged = 0
-
-        init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            paint.textSize = 11 * density
-            paint.color = muted
-            for (db in -6..6 step 3) {
-                val y = y(db)
-                canvas.drawText(if (db > 0) "+$db" else "$db", 0f, y + 4 * density, paint)
-                canvas.drawLine(left, y, left + span, y, paint)
-            }
-            frequencies.forEachIndexed { index, hz ->
-                val text = if (hz >= 1000) "${hz / 1000}k" else hz.toString()
-                canvas.drawText(text, x(index) - paint.measureText(text) / 2, height - 5 * density, paint)
-            }
-            paint.color = accent
-            paint.strokeWidth = 2 * density
-            for (index in 1 until gains.size) {
-                canvas.drawLine(x(index - 1), y(gains[index - 1]), x(index), y(gains[index]), paint)
-            }
-            gains.forEachIndexed { index, gain ->
-                canvas.drawCircle(x(index), y(gain), 5 * density, paint)
-            }
-            paint.strokeWidth = 1f
-        }
-
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    parent.requestDisallowInterceptTouchEvent(true)
-                    dragged = ((event.x - left) / span * (gains.size - 1)).roundToInt()
-                        .coerceIn(gains.indices)
-                }
-                MotionEvent.ACTION_MOVE -> Unit
-                MotionEvent.ACTION_UP -> {
-                    parent.requestDisallowInterceptTouchEvent(false)
-                    performClick()
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    parent.requestDisallowInterceptTouchEvent(false)
-                    return true
-                }
-                else -> return super.onTouchEvent(event)
-            }
-            gains[dragged] = (6 - (event.y - top) / depth * 12).roundToInt().coerceIn(-6, 6)
-            update(dragged)
-            invalidate()
-            return true
-        }
-
-        override fun performClick(): Boolean {
-            super.performClick()
-            return true
-        }
-
-        private fun x(index: Int) = left + span * index / (gains.size - 1)
-        private fun y(db: Int) = top + depth * (6 - db) / 12
+@Composable internal fun EqWorkspace(library: CustomEqLibrary, close: () -> Unit) {
+    var editing by remember { mutableStateOf(false) }
+    var profile by remember { mutableStateOf<CustomEqLibrary.Profile?>(null) }
+    var profiles by remember { mutableStateOf(library.load()) }
+    val palette = MaterialTheme.colorScheme
+    fun back() {
+        if (editing) editing = false else close()
     }
+    Dialog(onDismissRequest = ::back, properties = DialogProperties(
+        usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
+    )) {
+        Surface(Modifier.fillMaxSize(), color = palette.background) {
+            Box(Modifier.safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
+                Column(
+                    Modifier.widthIn(max = 560.dp).fillMaxSize().padding(horizontal = 22.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        CompactIcon("back", "Back", ::back)
+                        Text("LibreBuds", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.weight(1f))
+                        QuietAction("Close", action = close)
+                    }
+                    Heading(if (editing) "Edit curve" else "Customizable EQ")
+                    Caption("Profiles are saved on this phone. Applying custom filters to the earbuds is pending verification.")
+                    Spacer(Modifier.height(12.dp))
+                    if (!editing) {
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                            PrimaryAction("New profile", Modifier.fillMaxWidth()) {
+                                profile = null
+                                editing = true
+                            }
+                            if (profiles.isNotEmpty()) {
+                                Spacer(Modifier.height(17.dp))
+                                GroupTitle("Saved profiles")
+                            }
+                            for (item in profiles) {
+                                SettingRow(item.name, "curve") {
+                                    profile = item
+                                    editing = true
+                                }
+                            }
+                        }
+                    } else key(profile?.id) {
+                        EqEditor(profile, Modifier.weight(1f), save = { name, gains ->
+                            library.update(profile?.id, name, gains)
+                            profiles = library.load()
+                            editing = false
+                        }, remove = {
+                            profile?.let { library.remove(it.id) }
+                            profiles = library.load()
+                            editing = false
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
 
-    companion object {
-        private val frequencies = listOf(100, 200, 400, 800, 1000, 3000, 6000, 10000)
+@Composable private fun EqEditor(
+    profile: CustomEqLibrary.Profile?,
+    modifier: Modifier,
+    save: (String, List<Int>) -> Unit,
+    remove: () -> Unit,
+) {
+    val palette = MaterialTheme.colorScheme
+    var name by remember { mutableStateOf(profile?.name.orEmpty()) }
+    var gains by remember { mutableStateOf(profile?.gains ?: List(8) { 0 }) }
+    var band by remember { mutableIntStateOf(0) }
+    var chooseBand by remember { mutableStateOf(false) }
+    var askDelete by remember { mutableStateOf(false) }
+    var invalid by remember { mutableStateOf(false) }
+    fun setGain(index: Int, value: Int) {
+        band = index
+        gains = gains.toMutableList().apply { this[index] = value.coerceIn(-6, 6) }
+    }
+    Column(modifier.fillMaxWidth()) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            OutlinedTextField(
+                name, { name = it.take(48); invalid = false }, label = { Text("Profile name") },
+                singleLine = true, isError = invalid, modifier = Modifier.fillMaxWidth(),
+                supportingText = if (invalid) { { Text("Enter a profile name") } } else null,
+            )
+            Spacer(Modifier.height(9.dp))
+            EqChart(gains, band, ::setGain)
+            SettingRow("Frequency band", "eq", "${frequencies[band]} Hz") { chooseBand = true }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Band gain", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text("${gains[band]} dB", color = palette.primary, fontFamily = FontFamily.Monospace, fontSize = 15.sp)
+            }
+            Slider(gains[band].toFloat(), { setGain(band, it.roundToInt()) },
+                valueRange = -6f..6f, steps = 11,
+                modifier = Modifier.semantics { contentDescription = "Band gain in decibels" })
+            if (profile != null) QuietAction("Delete profile") { askDelete = true }
+        }
+        HorizontalDivider(color = palette.outlineVariant)
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            QuietAction("Reset to flat") { gains = List(8) { 0 } }
+            PrimaryAction("Save") {
+                if (name.isBlank()) invalid = true else save(name.trim(), gains)
+            }
+        }
+    }
+    if (chooseBand) StudioDialog("Frequency band", dismiss = { chooseBand = false }) {
+        for ((index, hz) in frequencies.withIndex()) {
+            SettingRow("$hz Hz", if (index == band) "check" else "eq") {
+                band = index
+                chooseBand = false
+            }
+        }
+    }
+    if (askDelete) StudioDialog("Delete ${profile?.name.orEmpty()}?", dismiss = { askDelete = false }) {
+        DialogActions("Delete", dismiss = { askDelete = false }, action = remove)
+    }
+}
+
+@Composable private fun EqChart(gains: List<Int>, selected: Int, update: (Int, Int) -> Unit) {
+    val palette = MaterialTheme.colorScheme
+    val currentUpdate by rememberUpdatedState(update)
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(palette.surface)
+            .border(1.dp, palette.outlineVariant, RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(Modifier.height(144.dp).padding(top = 4.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.SpaceBetween) {
+            for (value in listOf("+6", "+3", "0", "−3", "−6")) {
+                Text(value, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = palette.onSurfaceVariant)
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            Canvas(Modifier.fillMaxWidth().height(144.dp)
+                .clearAndSetSemantics {}
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        val inset = 9.dp.toPx()
+                        val width = (size.width - inset * 2).coerceAtLeast(1f)
+                        val height = (size.height - inset * 2).coerceAtLeast(1f)
+                        val index = ((down.position.x - inset) / width * 7).roundToInt().coerceIn(0, 7)
+                        fun apply(y: Float) {
+                            val gain = (6 - (y - inset) / height * 12f).roundToInt().coerceIn(-6, 6)
+                            currentUpdate(index, gain)
+                        }
+                        apply(down.position.y)
+                        down.consume()
+                        do {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            apply(change.position.y)
+                            change.consume()
+                        } while (change.pressed)
+                    }
+                }) {
+                val inset = 9.dp.toPx()
+                val w = size.width - inset * 2
+                val h = size.height - inset * 2
+                fun point(index: Int, gain: Int) = Offset(inset + w * index / 7f, inset + h * (6 - gain) / 12f)
+                for (level in -6..6 step 3) {
+                    drawLine(if (level == 0) palette.outline else palette.outlineVariant,
+                        point(0, level), point(7, level), if (level == 0) 1.2.dp.toPx() else 0.7.dp.toPx())
+                }
+                for (index in gains.indices) {
+                    drawLine(palette.outlineVariant, point(index, 6), point(index, -6), 0.6.dp.toPx())
+                }
+                val curve = Path().apply {
+                    for ((index, gain) in gains.withIndex()) {
+                        val p = point(index, gain)
+                        if (index == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
+                    }
+                }
+                drawPath(curve, palette.primary, style = Stroke(2.dp.toPx()))
+                gains.forEachIndexed { index, gain ->
+                    val p = point(index, gain)
+                    drawCircle(palette.surface, 6.dp.toPx(), p)
+                    drawCircle(palette.primary, if (index == selected) 5.dp.toPx() else 3.5.dp.toPx(), p)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                for (hz in frequencies) Text(if (hz < 1000) "$hz" else "${hz / 1000}k",
+                    fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = palette.onSurfaceVariant)
+            }
+        }
     }
 }
