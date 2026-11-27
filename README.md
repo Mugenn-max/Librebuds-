@@ -14,8 +14,8 @@ or a mismatch. The owner verified every noise control on V1.2.23 with LDAC disab
 
 All seven EQ presets and persistence after refresh were hardware-verified
 on EP10 Pro V1.2.23. The owner also verified all three spatial modes with LDAC off,
-Cinema persistence, LDAC detection, and the app’s spatial guard. The next
-test build verifies LDAC changes on a fresh connection.
+Cinema persistence, LDAC detection, and the app’s spatial guard. LDAC switching
+and first-connect readback also passed the owner’s hardware test.
 
 Pair your earbuds in Android Settings, close the Baseus app, then open
 LibreBuds and select the paired EP10 Pro. The app closes the connection
