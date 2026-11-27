@@ -76,7 +76,7 @@ noise query on that socket.
 | Feature | Reference-derived expectation | Capture-confirmed on EP10 Pro V1.2.23 | LibreBuds hardware-tested |
 | --- | --- | --- | --- |
 | Control endpoint and framing | B4S Android analysis predicts Classic SPP and the unwrapped branch. baseus-desktop documents bare BP1 Pro framing over RFCOMM. | SDP UUID 1101, server channel 1, bare BA/AA, no application checksum observed. All three captures. | Connection confirmed by the owner. |
-| Bud batteries | B4S documents `BA 02` and a four-byte battery payload. | `BA 02` → `AA 02 64 00 64 01`. The middle and last bytes identify left and right. All three captures. | Left and right matched the Baseus app at 100%. Lower levels pending. |
+| Bud batteries | B4S documents `BA 02` and a four-byte battery payload. | `BA 02` → `AA 02 64 00 64 01`. The middle and last bytes identify left and right. All three captures. | Left and right matched the Baseus app at 100%. LibreBuds later displayed 80% left and 90% right. Those lower values were reported without a Baseus comparison. |
 | Case battery and startup | BP1 notes identify `AA 27`. B4S describes `BA 01` as a state reread and also lists a separate case query. | `AA 27 64 00` arrives without a dedicated case query and in startup exchanges. All three captures. The second payload byte was always zero here. | Case matched the Baseus app at 100%. Lower levels pending. |
 | Current noise mode | B4S predicts `BA 33` / `AA 33` and documents a longer payload in parts of its implementation. | `BA 33` → four-byte `AA 33 mode parameter`: normal `00 FF`, ANC `01 xx`, transparency `02 FF`. All three captures. | Normal, ANC and Transparency individually confirmed. |
 | ANC changes and profiles | B4S documents `BA 34 mode parameter` and parameters `65`–`68` plus custom levels 1–5. | Observed custom levels and four environment selectors. `AA 34 01` is success followed by separate `AA 33` readback. Captures include `AA 34 0B` rejection. The exact UI action chronology is unavailable. | Owner verified Normal, Transparency, all four ANC profiles and all five custom levels with LDAC disabled. |
@@ -157,7 +157,7 @@ The fix passed the regression test and the owner’s first-connect hardware rete
 
 ## Gesture v2
 
-LibreBuds waits for `AA 8B 01` before using the gesture v2 commands. It reads
+LibreBuds waits for a valid battery response and `AA 8B 01` before using the gesture v2 commands. Standalone gesture operations prime the session with the early `BA 02` read observed in the captures, followed by the `BA 01` state request if needed. A full refresh reuses its existing session and reads both sides automatically. It reads
 both earbuds with `BA 8C side FF` and displays all four assignments for
 each. Initial labels come from the reference action table. The APK offers
 None and Play / pause for single tap on either side. It also offers Play /
@@ -166,6 +166,13 @@ observed old and new values for those slots; only the changed direction
 was captured for left double and triple tap. After writing, the app
 re-queries the same side and checks the affected slot. Unknown actions and
 assignments outside the editable set are displayed without an edit control.
+
+A read-only sync runs when a remembered device is available on app launch or
+return to the foreground. A failed initial socket connection gets one retry.
+A completed startup burst can leave the case battery unavailable while the
+app continues reading other settings. Other partial reads remain visible and
+unreported fields stay unavailable. Automatic synchronization sends queries
+only.
 
 The Find Device captures establish start and stop acknowledgements for
 both individual sides. They do not establish a firmware timer, a

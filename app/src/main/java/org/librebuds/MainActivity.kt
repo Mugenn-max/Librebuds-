@@ -14,6 +14,7 @@ import android.os.Looper
 import android.view.WindowInsets
 import android.provider.Settings
 import java.io.IOException
+import java.security.MessageDigest
 import kotlin.concurrent.thread
 
 @SuppressLint("MissingPermission") // renderDevices checks the runtime permission before Bluetooth access.
@@ -30,7 +31,14 @@ class MainActivity : Activity() {
     private val gestureAssignments = mutableMapOf<Earbud, Map<Gesture, Int>>()
 
     private data class LdacVerification(val requested: Boolean, val acknowledged: Boolean)
-    private var refreshOnResume = false
+    private var syncOnResume = true
+    private val preferences by lazy { getPreferences(MODE_PRIVATE) }
+
+    private data class PairedDevices(
+        val needsPermission: Boolean,
+        val bluetoothEnabled: Boolean,
+        val matches: List<Pair<BluetoothDevice, DeviceProfile>>,
+    )
     private lateinit var screen: SettingsScreen
     private var section = Section.HOME
     private val status get() = screen.status
@@ -46,9 +54,10 @@ class MainActivity : Activity() {
             setSpatial = { value -> selected?.let { (device, profile) -> runOperation(device, profile, spatial = value) } },
             setLdac = { value -> selected?.let { (device, profile) -> runOperation(device, profile, ldac = value) } },
             readGestures = { selected?.let { (device, profile) -> runOperation(device, profile, readGestures = true) } },
-            refreshDevices = ::renderDevices,
+            refreshDevices = ::restoreAndSync,
             clearSelection = {
                 selected = null
+                preferences.edit().remove("selected_earbuds").apply()
                 lastAncSetting = null
                 gestureAssignments.clear()
                 status.text = ""
@@ -82,18 +91,16 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (refreshOnResume) {
-            refreshOnResume = false
-            selected?.let { (device, profile) ->
-                runOperation(device, profile)
-                return
-            }
+        if (syncOnResume) {
+            syncOnResume = false
+            restoreAndSync()
+        } else if (connection == null) {
+            renderDevices()
         }
-        if (connection == null) renderDevices()
     }
 
     override fun onStop() {
-        refreshOnResume = selected != null
+        syncOnResume = true
         gestureAssignments.clear()
         cancelConnection()
         super.onStop()
@@ -104,10 +111,24 @@ class MainActivity : Activity() {
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 1) renderDevices()
+        if (requestCode == 1) restoreAndSync()
     }
 
-    private fun renderDevices() {
+    private fun restoreAndSync() {
+        if (connection != null) return
+        val remembered = preferences.getString("selected_earbuds", null)
+        val match = if (remembered == null) null else pairedDevices().matches.firstOrNull {
+            deviceKey(it.first) == remembered
+        }
+        if (match == null) renderDevices() else runOperation(match.first, match.second)
+    }
+
+    private fun deviceKey(device: BluetoothDevice): String {
+        val bytes = MessageDigest.getInstance("SHA-256").digest(device.address.toByteArray(Charsets.UTF_8))
+        return android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+    }
+
+    private fun pairedDevices(): PairedDevices {
         val needsPermission = Build.VERSION.SDK_INT >= 31 &&
             checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
         val adapter = if (needsPermission) null else getSystemService(BluetoothManager::class.java)?.adapter
@@ -117,6 +138,11 @@ class MainActivity : Activity() {
                 supportedProfiles.firstOrNull { it.matches(device.name) }?.let { device to it }
             }
         } else emptyList()
+        return PairedDevices(needsPermission, enabled, matches)
+    }
+
+    private fun renderDevices() {
+        val (needsPermission, enabled, matches) = pairedDevices()
         val active = selected?.takeIf { it in matches }?.second
         val hint = when {
             needsPermission -> "Allow Nearby devices to use Bluetooth."
@@ -137,7 +163,10 @@ class MainActivity : Activity() {
                 counts.getValue(profile) > 1 -> "${profile.displayName} ($index)"
                 else -> profile.displayName
             }
-            label to { runOperation(device, profile) }
+            label to {
+                preferences.edit().putString("selected_earbuds", deviceKey(device)).apply()
+                runOperation(device, profile)
+            }
         }
         val permission = if (needsPermission) {
             { requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 1) }
@@ -152,10 +181,10 @@ class MainActivity : Activity() {
             noiseSettings = active?.noiseSettings.orEmpty(),
             lastAncSetting = lastAncSetting,
             eqPresets = active?.eqPresets.orEmpty(),
-            equalizerIndex = equalizerIndex,
+            equalizerIndex = equalizerIndex.takeIf { active != null },
             spatialModes = active?.spatialModes.orEmpty(),
-            spatialMode = spatialMode,
-            ldac = ldacEnabled,
+            spatialMode = spatialMode.takeIf { active != null },
+            ldac = ldacEnabled.takeIf { active != null },
             gestureChoices = active?.gestureChoices.orEmpty(),
             assignments = if (active != null) gestureAssignments else emptyMap(),
         )) { value ->
@@ -168,6 +197,7 @@ class MainActivity : Activity() {
         preset: EqPreset? = null, spatial: SpatialMode? = null,
         ldac: Boolean? = null, verifyLdac: LdacVerification? = null,
         readGestures: Boolean = false, gesture: GestureSelection? = null,
+        retryRead: Boolean = true,
     ) {
         cancelConnection()
         val link = try {
@@ -182,7 +212,9 @@ class MainActivity : Activity() {
             return
         }
         if (selected != (device to profile)) lastAncSetting = null
-        if (selected != (device to profile) || readGestures) gestureAssignments.clear()
+        val isSettingsSync = setting == null && preset == null && spatial == null && ldac == null &&
+            verifyLdac == null && gesture == null
+        if (selected != (device to profile) || isSettingsSync) gestureAssignments.clear()
         gesture?.let { gestureAssignments.remove(it.slot.earbud) }
         selected = device to profile
         val changeLabel = setting?.label ?: preset?.label ?: spatial?.let { "Spatial audio · ${it.label}" }
@@ -213,8 +245,10 @@ class MainActivity : Activity() {
         timeout = deadline
         handler.postDelayed(deadline, 12_000)
         thread(name = "librebuds-rfcomm") {
+            var connected = false
             val message = try {
                 link.connect()
+                connected = true
                 val protocol = link.protocol(profile)
                 if (gesture != null) {
                     val result = protocol.setGesture(gesture)
@@ -230,12 +264,7 @@ class MainActivity : Activity() {
                         else -> "Verified gesture: ${gesture.action.label}."
                     }
                 } else if (readGestures) {
-                    for (earbud in Earbud.entries) {
-                        val assignments = protocol.readGestures(earbud)
-                        handler.post {
-                            if (connection === link) gestureAssignments[earbud] = assignments
-                        }
-                    }
+                    syncGestures(link, protocol)
                     "Gesture assignments read from both earbuds."
                 } else if (ldac != null) {
                     val acknowledged = protocol.requestLdac(ldac)
@@ -325,6 +354,7 @@ class MainActivity : Activity() {
                             }
                         }
                     }
+                    if (profile.gestureChoices.isNotEmpty()) syncGestures(link, protocol)
                     "Settings read from the earbuds."
                 } else {
                     val result = protocol.setNoise(setting)
@@ -339,8 +369,22 @@ class MainActivity : Activity() {
                     }
                 }
             } catch (_: IOException) {
+                if (!connected && isSettingsSync && retryRead) {
+                    handler.post {
+                        if (connection === link) {
+                            status.text = "Retrying the Bluetooth connection…"
+                            handler.postDelayed({
+                                if (connection === link) {
+                                    runOperation(device, profile, readGestures = readGestures, retryRead = false)
+                                }
+                            }, 750)
+                        }
+                    }
+                    return@thread
+                }
                 if (changeLabel == null) {
-                    "The Bluetooth connection or settings read failed. Close the Baseus app and try again."
+                    if (connected) "Some settings could not be read. Refresh to try again."
+                    else "Couldn’t connect. Close the Baseus app and try again."
                 } else {
                     "The change could not be verified. Refresh to check the setting on the earbuds."
                 }
@@ -348,6 +392,15 @@ class MainActivity : Activity() {
                 "Bluetooth permission was unavailable."
             }
             handler.post { finishCheck(link, message) }
+        }
+    }
+
+    private fun syncGestures(link: RfcommConnection, protocol: DeviceProtocol) {
+        for (earbud in Earbud.entries) {
+            val assignments = protocol.readGestures(earbud)
+            handler.post {
+                if (connection === link) gestureAssignments[earbud] = assignments
+            }
         }
     }
 

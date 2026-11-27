@@ -233,6 +233,7 @@ class Ep10ProtocolTest {
     fun readsTheFourCapturedAssignmentsForEachEarbud() {
         val output = ByteArrayOutputStream()
         val replies = bytes(
+            0xaa, 2, 80, 0, 90, 1,
             0xaa, 0x8b, 1, 0xaa, 0x80, 0, 0, 0, 0, 0, 0, 0,
             0xaa, 0x8c, 0, 0, 2, 1, 1, 2, 6, 3, 0,
             0xaa, 0x8c, 1, 0, 1, 1, 3, 2, 6, 3, 1,
@@ -241,7 +242,7 @@ class Ep10ProtocolTest {
         assertEquals(mapOf(Gesture.DOUBLE_TAP to 2, Gesture.TRIPLE_TAP to 1,
             Gesture.HOLD to 6, Gesture.SINGLE_TAP to 0), protocol.readGestures(Earbud.LEFT))
         assertEquals(3, protocol.readGestures(Earbud.RIGHT)[Gesture.TRIPLE_TAP])
-        assertArrayEquals(bytes(0xba, 1, 0xba, 0x8c, 0, 0xff, 0xba, 0x8c, 1, 0xff),
+        assertArrayEquals(bytes(0xba, 2, 0xba, 1, 0xba, 0x8c, 0, 0xff, 0xba, 0x8c, 1, 0xff),
             output.toByteArray())
     }
 
@@ -249,6 +250,7 @@ class Ep10ProtocolTest {
     fun verifiesGestureWriteWithTheSameBudAndActualAssignment() {
         val output = ByteArrayOutputStream()
         val replies = bytes(
+            0xaa, 2, 80, 0, 90, 1,
             0xaa, 0x8b, 1, 0xaa, 0x80, 0, 0, 0, 0, 0, 0, 0,
             0xaa, 0x8c, 1, 0, 1, 1, 3, 2, 6, 3, 0,
             0xaa, 0x8d, 1, 1,
@@ -261,19 +263,42 @@ class Ep10ProtocolTest {
 
         assertEquals(true, result.acknowledged)
         assertEquals(1, result.assignments[Gesture.SINGLE_TAP])
-        assertArrayEquals(bytes(0xba, 1, 0xba, 0x8c, 1, 0xff, 0xba, 0x8d, 1, 3, 1,
+        assertArrayEquals(bytes(0xba, 2, 0xba, 1, 0xba, 0x8c, 1, 0xff, 0xba, 0x8d, 1, 3, 1,
             0xba, 0x8c, 1, 0xff), output.toByteArray())
     }
 
     @Test
     fun refusesGestureWritesWhenV2IsNotAdvertised() {
         val output = ByteArrayOutputStream()
-        val replies = bytes(0xaa, 0x8b, 0, 0xaa, 0x80, 0, 0, 0, 0, 0, 0, 0)
+        val replies = bytes(0xaa, 2, 80, 0, 90, 1, 0xaa, 0x8b, 0, 0xaa, 0x80, 0, 0, 0, 0, 0, 0, 0)
         val protocol = Ep10Protocol(replies.inputStream(), output)
         val selection = GestureSelection(GestureSlot(Earbud.LEFT, Gesture.SINGLE_TAP),
             GestureAction.NONE)
         org.junit.Assert.assertThrows(IOException::class.java) { protocol.setGesture(selection) }
-        assertArrayEquals(bytes(0xba, 1), output.toByteArray())
+        assertArrayEquals(bytes(0xba, 2, 0xba, 1), output.toByteArray())
+    }
+
+    @Test
+    fun syncRetainsPartialBatteryReadingsAndReadsGesturesAfterStartupWithoutWrites() {
+        val output = ByteArrayOutputStream()
+        val replies = bytes(
+            0xaa, 2, 80, 0, 90, 1,
+            0xaa, 0x33, 0, 0xff,
+            0xaa, 0x8b, 1,
+            0xaa, 0x80, 0, 0, 0, 0, 0, 0, 0,
+            0xaa, 0x30, 1, 0xaa, 0x42, 0, 0xaa, 0x74, 0,
+            0xaa, 0x8c, 0, 0, 2, 1, 1, 2, 6, 3, 0,
+            0xaa, 0x8c, 1, 0, 1, 1, 3, 2, 6, 3, 1,
+        )
+        val protocol = Ep10Protocol(replies.inputStream(), output)
+        assertEquals(EarbudSettings(80, 90, null, NoiseSetting.NORMAL.state), protocol.readSettings {})
+        assertEquals(1, protocol.readEqualizer())
+        assertEquals(SpatialMode.NORMAL, protocol.readSpatial())
+        assertEquals(false, protocol.readLdac())
+        assertEquals(0, protocol.readGestures(Earbud.LEFT)[Gesture.SINGLE_TAP])
+        assertEquals(1, protocol.readGestures(Earbud.RIGHT)[Gesture.SINGLE_TAP])
+        assertArrayEquals(bytes(0xba, 2, 0xba, 0x33, 0xba, 1, 0xba, 0x30, 0xba, 0x42,
+            0xba, 0x74, 0xba, 0x8c, 0, 0xff, 0xba, 0x8c, 1, 0xff), output.toByteArray())
     }
 
     private fun bytes(vararg values: Int): ByteArray = ByteArray(values.size) { values[it].toByte() }

@@ -24,7 +24,9 @@ for evidence needed by the remaining features.
 Pair your earbuds in Android Settings, close the Baseus app, then open
 LibreBuds and select the paired EP10 Pro under **Device**. The app closes the connection
 after each read or change. Select **Refresh settings** to read again. The
-app also refreshes when returning from the background. It follows Android's light or dark theme and has no
+app remembers your selection locally and refreshes on launch and when
+returning from the background. Automatic refresh reads both earbuds’ gesture
+assignments and does not change settings. It follows Android's light or dark theme and has no
 internet permission, accounts, telemetry or background service.
 
 ## Navigation
@@ -59,3 +61,5 @@ See [protocol evidence](docs/protocol.md) and the
 [device contribution guide](CONTRIBUTING.md).
 
 LibreBuds is available under the [MIT License](LICENSE).
+
+See [release preparation](docs/release.md) for signing, distribution and verification.

@@ -25,16 +25,21 @@ internal class Ep10Protocol(
 ) : DeviceProtocol {
     private var startupPending = false
     private var gestureVersion: Int? = null
+    private var receivedBattery = false
 
     override fun readSettings(publish: (EarbudSettings) -> Unit): EarbudSettings {
         var settings = EarbudSettings()
         request(0x02)
         var requestedNoise = false
         var receivedNoise = false
-        while (!settings.complete || !receivedNoise) {
+        var startupComplete = false
+        while ((!settings.complete && !startupComplete) || !receivedNoise) {
             val opcode = readHeader()
             val payload = readPayload(opcode)
-            if (opcode == 0x80) startupPending = false
+            if (opcode == 0x80 && startupPending) {
+                startupPending = false
+                startupComplete = true
+            }
             val updated = applyReply(settings, opcode, payload)
             if (settings != updated) {
                 settings = updated
@@ -177,6 +182,12 @@ internal class Ep10Protocol(
     }
 
     private fun requireGestureV2() {
+        if (!receivedBattery) {
+            request(0x02)
+            awaitReply { opcode, payload ->
+                if (opcode == 0x02 && validBattery(payload)) Unit else null
+            }
+        }
         if (gestureVersion == null) {
             if (!startupPending) {
                 startupPending = true
@@ -184,6 +195,7 @@ internal class Ep10Protocol(
             }
             finishStartup()
         }
+        finishStartup()
         if (gestureVersion != 1) throw IOException("EP10 Pro did not report gesture v2")
     }
 
@@ -215,7 +227,7 @@ internal class Ep10Protocol(
     }
 
     private fun readPayload(opcode: Int): IntArray = when (opcode) {
-        0x02 -> IntArray(4) { readByte() }
+        0x02 -> IntArray(4) { readByte() }.also { if (validBattery(it)) receivedBattery = true }
         0x19 -> IntArray(5) { readByte() }
         0x21 -> IntArray(3) { readByte() }
         0x27, 0x33 -> IntArray(2) { readByte() }
@@ -238,9 +250,8 @@ internal class Ep10Protocol(
     private fun applyReply(
         settings: EarbudSettings, opcode: Int, payload: IntArray,
     ): EarbudSettings = when (opcode) {
-        0x02 -> if (payload[1] == 0 && payload[3] == 1 &&
-            payload[0] in 0..100 && payload[2] in 0..100
-        ) settings.copy(left = payload[0], right = payload[2]) else settings
+        0x02 -> if (validBattery(payload)) settings.copy(left = payload[0], right = payload[2])
+            else settings
 
         0x27 -> if (payload[0] in 0..100 && payload[1] in 0..1) {
             settings.copy(case = payload[0])
@@ -250,6 +261,9 @@ internal class Ep10Protocol(
 
         else -> settings
     }
+
+    private fun validBattery(payload: IntArray): Boolean =
+        payload[1] == 0 && payload[3] == 1 && payload[0] in 0..100 && payload[2] in 0..100
 
     private fun decodeNoise(payload: IntArray): NoiseState? = when (payload[0]) {
         0 -> NoiseState(NoiseMode.NORMAL)
