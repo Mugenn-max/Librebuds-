@@ -139,7 +139,7 @@ internal class SettingsScreen(
         }
         card("Battery · Last reported") {
             val battery = state.batteries
-            val meterRow = row()
+            val meterRow = row().apply { gravity = Gravity.TOP }
             listOf("Left" to battery.left, "Case" to battery.case, "Right" to battery.right)
                 .forEach { (name, value) ->
                     meterRow.addView(column().apply {
@@ -211,9 +211,16 @@ internal class SettingsScreen(
         })
         if (selected != profiles.size || levels.isEmpty()) return
         var draft = custom ?: levels.first()
-        val activeLabel = custom?.state?.ancParameter?.let { "Active level $it" } ?: "Choose intensity"
-        addView(label(activeLabel, 14, muted))
-        val value = label("Selected level ${draft.state.ancParameter}", 14, muted)
+        fun intensityLabel(): String {
+            val level = draft.state.ancParameter
+            val active = custom?.state?.ancParameter
+            return when {
+                active == level -> "Active level $level"
+                active != null -> "Selected level $level · Active level $active"
+                else -> "Selected level $level"
+            }
+        }
+        val value = label(intensityLabel(), 14, muted)
         val apply = control("Apply intensity", enabled = !state.busy && draft != custom) { setNoise(draft) }
         addView(value)
         addView(SeekBar(context).apply {
@@ -228,7 +235,7 @@ internal class SettingsScreen(
                 override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
                     if (!fromUser) return
                     draft = levels.firstOrNull { it.state.ancParameter == progress } ?: return
-                    value.text = "Selected level $progress"
+                    value.text = intensityLabel()
                     apply.isEnabled = draft != custom
                 }
             })
@@ -362,13 +369,17 @@ internal class SettingsScreen(
                         .setNegativeButton("Cancel", null).show()
                 })
             }
-            addView(control("Refresh paired devices", enabled = !state.busy, action = refreshDevices))
+            if (state.deviceName == null) {
+                addView(control("Refresh paired devices", enabled = !state.busy, action = refreshDevices))
+            }
             if (state.showBluetoothSettings) {
                 addView(control("Android Bluetooth settings", enabled = !state.busy, action = openBluetooth))
             }
         }
         card("Device information") {
-            addView(label(state.deviceModel ?: "Unavailable", 17))
+            if (state.deviceModel != state.deviceName || state.deviceModel == null) {
+                addView(label(state.deviceModel ?: "Unavailable", 17))
+            }
             if (state.deviceModel != null) {
                 val firmware = state.firmware
                 addView(label(when {
@@ -397,18 +408,25 @@ internal class SettingsScreen(
         }
         card("Application settings") {
             addView(label("Appearance · Follows system", 16))
-            addView(label("Bluetooth controls work offline.", 14, muted))
         }
     }
 
     private fun card(title: String, body: LinearLayout.() -> Unit) {
         val card = column().apply {
             background = shape(elevated, 22)
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setPadding(dp(16), dp(10), dp(16), dp(10))
             addView(label(title, 17, bold = true).apply { isAccessibilityHeading = true })
             body()
+            for (index in 1 until childCount) {
+                val child = getChildAt(index)
+                if (child is Button) {
+                    val layout = child.layoutParams as LayoutParams
+                    layout.topMargin = dp(4)
+                    child.layoutParams = layout
+                }
+            }
         }
-        content.addView(card, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+        content.addView(card, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
     }
 
     private fun segments(labels: List<String>, selected: Int?, enabled: List<Boolean>, icons: List<Int> = emptyList(), action: (Int) -> Unit) =
@@ -442,6 +460,8 @@ internal class SettingsScreen(
             this.text = text
             textSize = 13f
             isAllCaps = false
+            stateListAnimator = null
+            elevation = 0f
             minHeight = dp(48)
             minimumHeight = dp(48)
             minWidth = 0

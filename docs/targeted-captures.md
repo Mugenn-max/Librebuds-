@@ -8,6 +8,27 @@
    it to include any settings reads. Mark any control that is absent or
    disabled. A single log with notes is enough.
 
+## Priority for new evidence
+
+1. Dynamic Sound needs named Normal, Bass Boost, and Dynamic Balance
+   transitions and a state report for each supported intensity. The current
+   capture identifies a three-level mode without proving its app label.
+2. Complete gesture editing needs the menu choices and verified writes
+   for each side and layout, including the ambient-sound submenu.
+   Existing readback and supported edits need no repeat capture.
+3. Earbud custom EQ needs a labeled eight-band write, real gain bounds
+   and steps, and an independent readback check. The local curve editor
+   and seven factory presets need no repeat capture.
+4. Audible Find Device needs timed and audible observations of stop,
+   leaving the screen, closing the app, and disconnection. The logged
+   acknowledgement alone cannot verify that a tone ended.
+5. LDAC compatibility needs targeted ANC and Dynamic Sound transitions
+   while enabled. Existing spatial and Low Latency commands need no
+   repeat capture unless they show a new failure on the test device.
+6. Device-side rename needs evidence that the name changes outside the
+   official app. Capture the reset confirmation wording only. A destructive
+   reset is a separate, optional decision for the first release.
+
 ## A. Gesture choices
 
 3. Open Gestures. For each earbud, open Single tap, Double-tap, Triple-tap
@@ -44,9 +65,9 @@
 
 ## C. Low Latency and LDAC
 
-10. With LDAC off, turn Low Latency Mode on and reopen its page. Repeat
-    for off. Note the displayed switch position after reopening and after
-    reconnecting.
+10. Skip this step unless LibreBuds shows a new Low Latency failure. If
+    it does, use the official app with LDAC off, toggle Low Latency on and
+    off, and note the switch position after reopening and reconnecting.
 11. Set a known ANC profile, turn Low Latency Mode on, and select a
     spatial mode. Enable LDAC and allow the earbuds to reconnect. Record
     the reported ANC profile, spatial mode and Low Latency setting.

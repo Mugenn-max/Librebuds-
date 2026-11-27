@@ -35,10 +35,11 @@ class Driver:
     def nodes(self):
         return list(ET.fromstring(self.dump()).iter("node"))
 
-    def find(self, text, nodes):
-        expected = " ".join(text.split())
+    def find(self, text, nodes, **attributes):
+        expected = " ".join(text.split()).casefold()
         return next((node for node in nodes
-                     if " ".join(node.get("text", "").split()) == expected), None)
+                     if " ".join(node.get("text", "").split()).casefold() == expected
+                     and all(node.get(key) == value for key, value in attributes.items())), None)
 
     def wait(self, text, timeout=20):
         deadline = time.monotonic() + timeout
@@ -59,12 +60,12 @@ class Driver:
     def tap(self, text):
         self.tap_node(self.wait(text))
 
-    def scroll_to(self, text):
+    def scroll_to(self, text, **attributes):
         for direction in (1, -1):
             previous = None
             for _ in range(5):
                 nodes = self.nodes()
-                node = self.find(text, nodes)
+                node = self.find(text, nodes, **attributes)
                 if node is not None:
                     return node
                 visible = tuple((node.get("text"), node.get("bounds")) for node in nodes)
@@ -121,7 +122,11 @@ def exercise(driver):
     driver.wait("Verified spatial audio: Cinema.")
     driver.tap_node(driver.scroll_to("Choose preset"))
     driver.tap("Deep Bass")
+    driver.wait("Spatial audio is on")
+    driver.screenshot("eq-conflict")
     driver.tap("Cancel")
+    driver.scroll_to("Cinema", selected="true")
+    driver.scroll_to("Baseus Classic")
     driver.tap_node(driver.scroll_to("Choose preset"))
     driver.tap("Deep Bass")
     driver.tap("Turn off and apply")
@@ -178,6 +183,14 @@ def exercise(driver):
     driver.launch()
     driver.wait("Settings read from the earbuds.")
     driver.screenshot("home-dark")
+    driver.adb("shell", "wm", "size", "720x1280")
+    driver.adb("shell", "wm", "density", "320")
+    driver.launch()
+    driver.wait("Settings read from the earbuds.")
+    driver.screenshot("home-compact-dark")
+    driver.tap("Sound")
+    driver.scroll_to("Low Latency Mode")
+    driver.screenshot("sound-compact-dark")
 
 
 def main():

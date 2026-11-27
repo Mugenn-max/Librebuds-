@@ -12,20 +12,38 @@ adb_port="${LIBREBUDS_ADB_PORT:-5038}"
 emulator_port="${LIBREBUDS_EMULATOR_PORT:-5580}"
 adb="$sdk/platform-tools/adb"
 emulator="$sdk/emulator/emulator"
+avdmanager="${LIBREBUDS_AVDMANAGER:-$sdk/cmdline-tools/latest/bin/avdmanager}"
+if [[ ! -x "$avdmanager" && -x "$sdk/cmdline-tools/cmdline-tools/bin/avdmanager" ]]; then
+    avdmanager="$sdk/cmdline-tools/cmdline-tools/bin/avdmanager"
+fi
+avd_root="${LIBREBUDS_AVD_ROOT:-${TMPDIR:-/tmp}}"
+
+accel="auto"
+if [[ "$(uname -s)" == Linux && ! ( -r /dev/kvm && -w /dev/kvm ) ]]; then
+    if [[ "${LIBREBUDS_ALLOW_SOFTWARE_EMULATION:-0}" != 1 ]]; then
+        echo "KVM is inaccessible. Run on the host with /dev/kvm access or use the accelerated CI workflow." >&2
+        exit 1
+    fi
+    accel="off"
+    export ANDROID_I_WANT_MY_TCG=yes
+fi
 
 mkdir -p "$artifacts"
-"$gradle" --no-daemon testDebugUnitTest testSimulationUnitTest lintDebug lintSimulation assembleDebug assembleSimulation \
-    2>&1 | tee "$artifacts/build.log"
-
-apk="$root/app/build/outputs/apk/simulation/app-simulation.apk"
+apk="${LIBREBUDS_PREBUILT_APK:-$root/app/build/outputs/apk/simulation/app-simulation.apk}"
+if [[ -z "${LIBREBUDS_PREBUILT_APK:-}" ]]; then
+    "$gradle" --no-daemon testDebugUnitTest testSimulationUnitTest lintDebug lintSimulation assembleDebug assembleSimulation \
+        2>&1 | tee "$artifacts/build.log"
+fi
 aapt="$sdk/build-tools/34.0.0/aapt"
+"$sdk/build-tools/34.0.0/apksigner" verify "$apk"
 permissions="$("$aapt" dump permissions "$apk")"
 if [[ "$permissions" != "package: org.librebuds.simulation" ]]; then
     echo "Simulation APK has an unexpected package or permission" >&2
     exit 1
 fi
 
-run_dir="$(mktemp -d)"
+mkdir -p "$avd_root"
+run_dir="$(mktemp -d "$avd_root/librebuds-avd.XXXXXXXX")"
 export ANDROID_AVD_HOME="$run_dir/avd"
 export ANDROID_ADB_SERVER_PORT="$adb_port"
 export ADB_SERVER_SOCKET="tcp:127.0.0.1:$adb_port"
@@ -51,15 +69,21 @@ cleanup() {
 }
 trap cleanup EXIT
 
-printf 'no\n' | "$sdk/cmdline-tools/cmdline-tools/bin/avdmanager" create avd \
-    --name librebuds-isolated --package "$image" --path "$ANDROID_AVD_HOME/librebuds.avd"
+printf 'no\n' | "$avdmanager" create avd \
+    --name librebuds-isolated --package "$image" --path "$ANDROID_AVD_HOME/librebuds.avd" \
+    2>&1 | tee "$artifacts/avd.log"
+# Only the simulation APK and temporary UI dumps need writable guest storage.
+python3 - "$ANDROID_AVD_HOME/librebuds.avd/config.ini" <<'PYAVD'
+from pathlib import Path
+import sys
+config = Path(sys.argv[1])
+settings = [line for line in config.read_text().splitlines()
+            if not line.startswith("disk.dataPartition.size=")]
+settings.append("disk.dataPartition.size=1536M")
+config.write_text("\n".join(settings) + "\n")
+PYAVD
 "$adb" -P "$adb_port" --one-device librebuds-no-physical-usb start-server
 serial="emulator-$emulator_port"
-accel="auto"
-if [[ "$(uname -s)" == Linux && ! ( -r /dev/kvm && -w /dev/kvm ) ]]; then
-    accel="off"
-    export ANDROID_I_WANT_MY_TCG=yes
-fi
 "$emulator" -avd librebuds-isolated -port "$emulator_port" -no-window -no-audio \
     -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -accel "$accel" \
     >"$artifacts/emulator.log" 2>&1 &
