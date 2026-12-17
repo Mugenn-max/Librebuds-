@@ -11,8 +11,53 @@ import kotlin.concurrent.thread
 
 class MainActivity : ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
+    // Only fixed operation names and app-generated results. Never record a device
+    // address, user alias, raw exception, packet, or imported file.
+    private val recentEvents = ArrayDeque<String>()
+    private val sessionStart = android.os.SystemClock.elapsedRealtime()
+    private fun record(event: String) {
+        if (recentEvents.size == 12) recentEvents.removeFirst()
+        val seconds = (android.os.SystemClock.elapsedRealtime() - sessionStart) / 1000
+        recentEvents.addLast("+${seconds}s  $event")
+    }
+
+    private fun diagnostics(): String = buildString {
+        val state = backend.availability()
+        val version = packageManager.getPackageInfo(packageName, 0).versionName
+        appendLine("LibreBuds $version · Android API ${Build.VERSION.SDK_INT}")
+        appendLine("Nearby devices: " + if (state.needsPermission) "not allowed" else "available")
+        appendLine("Bluetooth: " + when {
+            state.needsPermission -> "unknown"
+            state.enabled -> "on"
+            else -> "off"
+        })
+        appendLine("Model: ${selected?.profile?.displayName ?: "none selected"}")
+        appendLine("Firmware: ${firmware?.let { "${it.left} / ${it.right}" } ?: "unknown"}")
+        appendLine("Reporting sides: ${snapshot.reportingSides.joinToString { it.label }.ifEmpty { "none" }}")
+        appendLine("Recent events")
+        append(recentEvents.joinToString("\n").ifEmpty { "No connection attempts yet." })
+    }
+
     private var connection: DeviceLink? = null
     private var timeout: Runnable? = null
+    private var detailTimeout: Runnable? = null
+    private var started = false
+    private var discovery = 0
+    private var pendingAudio: String? = null
+    private var promptedBluetooth = false
+    private val enableBluetooth = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { if (started) restoreAndSync() }
+    private fun requestBluetooth() {
+        promptedBluetooth = true
+        try {
+            enableBluetooth.launch(android.content.Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
+        } catch (_: android.content.ActivityNotFoundException) {
+            backend.openSystemSettings()
+        } catch (_: SecurityException) {
+            renderDevices()
+        }
+    }
     private var selected: DeviceTarget? = null
     private var snapshot = EarbudSettings()
     private var lastAncSetting: NoiseSetting? = null
@@ -24,19 +69,78 @@ class MainActivity : ComponentActivity() {
     private val gestureAssignments = mutableMapOf<Earbud, Map<Gesture, Int>>()
 
     private data class LdacVerification(val requested: Boolean, val acknowledged: Boolean)
+    private var pendingGestureRead = false
     private var syncOnResume = true
     private val preferences by lazy { getPreferences(MODE_PRIVATE) }
 
     private val backend by lazy { createBackend(this) }
     private lateinit var screen: SettingsScreen
+    private val back = object : androidx.activity.OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            section = Section.HOME
+            scheduleProbe()
+            renderDevices()
+        }
+    }
     private var section = Section.HOME
+        set(value) {
+            field = value
+            back.isEnabled = value != Section.HOME
+        }
+    private val library by lazy { CustomEqLibrary(preferences) }
+    private var observer: java.io.Closeable? = null
+    private var documentOpen = false
+    private var exportText: String? = null
+    private val exporter = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        documentOpen = false
+        val content = exportText
+        exportText = null
+        if (uri != null && content != null) thread(name = "eq-export") {
+            val success = runCatching {
+                contentResolver.openOutputStream(uri, "wt")!!.bufferedWriter().use { it.write(content) }
+            }.isSuccess
+            runOnUiThread { library.exportStatus = if (success) "Wavelet file saved" else "Couldn’t save file" }
+        }
+    }
+    private val picker = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        documentOpen = false
+        if (uri != null) thread(name = "eq-import") {
+            val result = runCatching {
+                contentResolver.openInputStream(uri)!!.bufferedReader().use { reader ->
+                    val buffer = CharArray(524289)
+                    var count = 0
+                    while (count < buffer.size) {
+                        val n = reader.read(buffer, count, buffer.size - count)
+                        if (n < 0) break
+                        count += n
+                    }
+                    require(count < buffer.size)
+                    importCurve(String(buffer, 0, count))
+                }
+            }
+            runOnUiThread { library.pending = result }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         section = Section.entries.getOrNull(savedInstanceState?.getInt("section") ?: 0) ?: Section.HOME
+        promptedBluetooth = savedInstanceState?.getBoolean("promptedBluetooth") ?: false
+        exportText = savedInstanceState?.getString("exportText")
+        onBackPressedDispatcher.addCallback(this, back)
         screen = SettingsScreen(
             this,
-            navigate = { section = it; renderDevices() },
+            navigate = {
+                section = it
+                if (it == Section.HOME) scheduleProbe() else stopProbe()
+                pendingGestureRead = it == Section.GESTURES
+                renderDevices()
+                readMissingGestures()
+            },
             setNoise = { value -> selected?.let { runOperation(it, setting = value) } },
             setEq = { value -> selected?.let { runOperation(it, preset = value) } },
             setSpatial = { value -> selected?.let { runOperation(it, spatial = value) } },
@@ -45,11 +149,28 @@ class MainActivity : ComponentActivity() {
                 selected?.let { runOperation(it, latency = value) }
             },
             rename = ::renameAlias,
-            eqLibrary = CustomEqLibrary(preferences),
+            eqLibrary = library,
+            exportEq = { name, curve ->
+                exportText = graphicEq(curve)
+                library.exportStatus = ""
+                documentOpen = true
+                exporter.launch(name.ifBlank { "LibreBuds" } + ".txt")
+            },
+            importEq = {
+                documentOpen = true
+                picker.launch(arrayOf("*/*"))
+            },
+            checkFirmware = { selected?.let { runOperation(it, firmwareOnly = true) } },
             readGestures = { selected?.let { runOperation(it, readGestures = true) } },
             refreshDevices = ::restoreAndSync,
             clearSelection = {
+                discovery++
+                pendingAudio = null
+                stopProbe()
                 selected = null
+                firmware = null
+                snapshot = EarbudSettings()
+                recentEvents.clear()
                 preferences.edit().remove("selected_earbuds").apply()
                 lastAncSetting = null
                 gestureAssignments.clear()
@@ -57,8 +178,12 @@ class MainActivity : ComponentActivity() {
                 renderDevices()
             },
             openBluetooth = backend::openSystemSettings,
+            diagnostics = ::diagnostics,
             cancel = {
+                pendingGestureRead = false
+                pendingAudio = null
                 cancelConnection()
+                record("Canceled")
                 screen.statusText = "Canceled. Refresh to check the settings on the earbuds."
                 renderDevices()
             },
@@ -75,9 +200,15 @@ class MainActivity : ComponentActivity() {
             insets
         }
         setContentView(screen)
+        if (!preferences.getBoolean("nearby_prompted", false) && backend.availability().needsPermission) {
+            preferences.edit().putBoolean("nearby_prompted", true).apply()
+            backend.requestPermission()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("promptedBluetooth", promptedBluetooth)
+        outState.putString("exportText", exportText)
         outState.putInt("section", section.ordinal)
         super.onSaveInstanceState(outState)
     }
@@ -92,9 +223,44 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        started = true
+        observer = backend.observeConnections { id ->
+            if (started && !documentOpen && backend.availability().targets.any { it.id == id }) {
+                record("Audio connected")
+                pendingAudio = id
+                drainReconnect()
+            }
+        }
+    }
+
+    private fun drainReconnect() {
+        val id = pendingAudio ?: return
+        if (connection != null || !started || documentOpen) return
+        pendingAudio = null
+        val target = backend.availability().targets.firstOrNull { it.id == id } ?: return
+        selectAndRead(target)
+    }
+
+    private fun selectAndRead(target: DeviceTarget) {
+        discovery++
+        preferences.edit().putString("selected_earbuds", target.id).apply()
+        pendingGestureRead = section == Section.GESTURES
+        runOperation(target)
+    }
+
     override fun onStop() {
-        syncOnResume = true
-        gestureAssignments.clear()
+        started = false
+        discovery++
+        pendingAudio = null
+        stopProbe()
+        observer?.close()
+        observer = null
+        // The system file picker pauses this activity. Keep a completed session intact.
+        syncOnResume = !documentOpen || connection != null
+        pendingGestureRead = false
+        if (syncOnResume) gestureAssignments.clear()
         cancelConnection()
         super.onStop()
     }
@@ -108,12 +274,72 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun restoreAndSync() {
-        if (connection != null) return
-        val remembered = preferences.getString("selected_earbuds", null)
-        val match = if (remembered == null) null else backend.availability().targets.firstOrNull {
-            it.id == remembered
+        if (!started || connection != null || documentOpen) return
+        val state = backend.availability()
+        if (state.needsPermission || !state.enabled) {
+            renderDevices()
+            if (!state.needsPermission && !promptedBluetooth && backend.supportsSystemSettings) requestBluetooth()
+            return
         }
-        if (match == null) renderDevices() else runOperation(match)
+        renderDevices()
+        val ticket = ++discovery
+        val remembered = preferences.getString("selected_earbuds", null)
+        fun found(ids: Set<String>) {
+            if (ticket != discovery || !started || documentOpen || connection != null) return
+            discovery++
+            val targets = backend.availability().targets
+            val connected = targets.filter { it.id in ids }
+            val match = connected.firstOrNull { it.id == remembered } ?: connected.singleOrNull()
+                ?: targets.firstOrNull { connected.isEmpty() && it.id == remembered }
+            if (match != null) selectAndRead(match)
+        }
+        backend.findConnected(::found)
+        // Some Android stacks never deliver a profile proxy when Bluetooth is turning on.
+        if (ticket == discovery) handler.postDelayed({ found(emptySet()) }, 1500)
+    }
+
+    // A dock/undock need not trigger A2DP. Only sample while the dashboard is
+    // visible. User commands always preempt this read-only session.
+    private var probe: DeviceLink? = null
+    private val poll = Runnable { pollBattery() }
+    private val probeTimeout = Runnable { record("Battery refresh timed out"); stopProbe(); scheduleProbe() }
+    private fun stopProbe() {
+        handler.removeCallbacks(poll)
+        handler.removeCallbacks(probeTimeout)
+        val old = probe
+        probe = null
+        try { old?.close() } catch (_: IOException) {}
+    }
+
+    private fun scheduleProbe() {
+        handler.removeCallbacks(poll)
+        if (started && selected != null && connection == null && snapshot.noise != null &&
+            section == Section.HOME && !documentOpen) handler.postDelayed(poll, 10_000)
+    }
+
+    private fun pollBattery() {
+        val target = selected ?: return
+        if (!started || connection != null || documentOpen || section != Section.HOME) return
+        val link = try { backend.open(target) } catch (_: IOException) { return } catch (_: SecurityException) { return }
+        probe = link
+        handler.postDelayed(probeTimeout, 3500)
+        thread(name = "librebuds-battery") {
+            val readings = try {
+                link.connect()
+                link.protocol(target.profile).readSettings {}
+            } catch (_: IOException) { null } catch (_: SecurityException) { null }
+            handler.post {
+                if (probe !== link) return@post
+                stopProbe()
+                if (readings == null) record("Battery refresh failed")
+                if (readings != null) {
+                    gestureAssignments.keys.retainAll(readings.reportingSides.toSet())
+                    displaySettings(readings)
+                    renderDevices()
+                }
+                scheduleProbe()
+            }
+        }
     }
 
     private fun renameAlias() {
@@ -151,8 +377,10 @@ class MainActivity : ComponentActivity() {
                 else -> profile.displayName
             }
             label to {
-                preferences.edit().putString("selected_earbuds", target.id).apply()
-                runOperation(target)
+                pendingAudio = null
+                section = Section.HOME
+                screen.revealBatteries()
+                selectAndRead(target)
             }
         }
         val permission = if (needsPermission) backend::requestPermission else null
@@ -169,6 +397,7 @@ class MainActivity : ComponentActivity() {
             connectionHint = hint,
             pairedDevices = pairedDevices,
             requestPermission = permission,
+            enableBluetooth = if (!needsPermission && !enabled && backend.supportsSystemSettings) ::requestBluetooth else null,
             showBluetoothSettings = backend.supportsSystemSettings,
             busy = connection != null,
             batteries = if (active != null) snapshot else EarbudSettings(),
@@ -180,7 +409,7 @@ class MainActivity : ComponentActivity() {
             spatialMode = spatialMode.takeIf { active != null },
             ldac = ldacEnabled.takeIf { active != null },
             gestureChoices = active?.gestureChoices.orEmpty(),
-            assignments = if (active != null) gestureAssignments else emptyMap(),
+            assignments = if (active != null) gestureAssignments.toMap() else emptyMap(),
         )) { value ->
             selected?.let { runOperation(it, gesture = value) }
         }
@@ -191,13 +420,27 @@ class MainActivity : ComponentActivity() {
         preset: EqPreset? = null, spatial: SpatialMode? = null,
         ldac: Boolean? = null, verifyLdac: LdacVerification? = null,
         readGestures: Boolean = false, gesture: GestureSelection? = null,
-        retryRead: Boolean = true, latency: Boolean? = null, allowDisableSpatial: Boolean = false,
+        firmwareOnly: Boolean = false, retryRead: Boolean = true, latency: Boolean? = null, allowDisableSpatial: Boolean = false,
     ) {
+        discovery++
+        stopProbe()
         cancelConnection()
+        record(when {
+            firmwareOnly -> "Check firmware"
+            readGestures -> "Read gestures"
+            gesture != null -> "Set gesture"
+            setting != null -> "Set noise mode"
+            preset != null -> "Set EQ preset"
+            spatial != null -> "Set spatial audio"
+            ldac != null || verifyLdac != null -> "LDAC"
+            latency != null -> "Set latency"
+            else -> "Read settings"
+        })
         val profile = target.profile
         val link = try {
             backend.open(target)
         } catch (_: IOException) {
+            record("Socket open failed")
             screen.statusText = "Couldn’t open a Bluetooth connection."
             return
         } catch (_: SecurityException) {
@@ -208,32 +451,35 @@ class MainActivity : ComponentActivity() {
             lastAncSetting = null
             firmware = null
         }
-        val isSettingsSync = setting == null && preset == null && spatial == null && ldac == null &&
+        val isSettingsSync = !firmwareOnly && setting == null && preset == null && spatial == null && ldac == null &&
             verifyLdac == null && gesture == null && latency == null
-        if (selected != target || isSettingsSync) gestureAssignments.clear()
+        if (selected != target || (isSettingsSync && !readGestures)) gestureAssignments.clear()
         gesture?.let { gestureAssignments.remove(it.slot.earbud) }
         selected = target
         val changeLabel = setting?.label ?: preset?.label ?: spatial?.let { "Spatial audio · ${it.label}" }
             ?: gesture?.let { "gesture · ${it.action.label}" }
             ?: latency?.let { "Low Latency Mode" }
             ?: if (ldac != null || verifyLdac != null) "LDAC" else null
-        if (changeLabel == null && !readGestures) equalizerIndex = null
+        if (isSettingsSync && !readGestures) equalizerIndex = null
         if ((isSettingsSync && !readGestures) || latency != null || ldac != null) lowLatency = null
-        if ((changeLabel == null && !readGestures) || spatial != null || ldac != null) {
+        if ((isSettingsSync && !readGestures) || spatial != null || ldac != null) {
             spatialMode = null
             ldacEnabled = null
         }
         displaySettings(when {
-            setting != null || ldac != null -> snapshot.copy(noise = null)
-            changeLabel != null || readGestures -> snapshot
+            ldac != null -> snapshot.copy(noise = null)
+            changeLabel != null || readGestures || firmwareOnly -> snapshot
             else -> EarbudSettings()
         })
         connection = link
-        screen.statusText = if (changeLabel == null) "Connecting and reading earbud settings…"
+        screen.statusText = if (firmwareOnly) "Checking firmware…"
+            else if (readGestures) "Reading gesture assignments…"
+            else if (changeLabel == null) "Connecting and reading earbud settings…"
             else "Applying and verifying $changeLabel…"
         renderDevices()
         val deadline = Runnable {
-            val message = if (changeLabel == null) {
+            val message = if (firmwareOnly) "Firmware check timed out. Other controls are available."
+            else if (changeLabel == null) {
                 "Read timed out. Make sure the earbuds are awake and nearby."
             } else {
                 "The change could not be verified. Refresh to check the setting on the earbuds."
@@ -241,14 +487,19 @@ class MainActivity : ComponentActivity() {
             finishCheck(link, message)
         }
         timeout = deadline
-        handler.postDelayed(deadline, 12_000)
+        handler.postDelayed(deadline, if (readGestures || firmwareOnly) 5_000 else 12_000)
+        val reporting = snapshot.reportingSides
         thread(name = "librebuds-rfcomm") {
             var connected = false
             val message = try {
                 link.connect()
                 connected = true
                 val protocol = link.protocol(profile)
-                if (latency != null) {
+                if (firmwareOnly) {
+                    val versions = protocol.readFirmware()
+                    handler.post { if (connection === link) firmware = versions }
+                    "Firmware checked."
+                } else if (latency != null) {
                     val result = protocol.setLowLatency(latency)
                     handler.post {
                         if (connection === link) lowLatency = result.reported
@@ -276,8 +527,10 @@ class MainActivity : ComponentActivity() {
                         else -> "Verified gesture: ${gesture.action.label}."
                     }
                 } else if (readGestures) {
-                    syncGestures(link, protocol)
-                    "Gesture assignments read from both earbuds."
+                    val sides = reporting.ifEmpty { Earbud.entries.toList() }
+                    for (side in sides) readSide(link, protocol, side)
+                    if (sides.size == 2) "Gesture assignments read from both earbuds."
+                    else "Gesture assignments read from the ${sides.first().label.lowercase()} earbud."
                 } else if (ldac != null) {
                     val acknowledged = protocol.requestLdac(ldac)
                     try {
@@ -371,7 +624,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 } else if (setting == null) {
-                    syncSettings(link, profile, protocol)
+                    syncSettings(link, profile, protocol, boundDetails = true)
                     "Settings read from the earbuds."
                 } else {
                     val result = protocol.setNoise(setting)
@@ -389,6 +642,7 @@ class MainActivity : ComponentActivity() {
                 if (!connected && isSettingsSync && retryRead) {
                     handler.post {
                         if (connection === link) {
+                            record("Connection failed, retrying")
                             screen.statusText = "Retrying the Bluetooth connection…"
                             handler.postDelayed({
                                 if (connection === link) {
@@ -412,34 +666,65 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun syncSettings(link: DeviceLink, profile: DeviceProfile, protocol: DeviceProtocol) {
-        protocol.readSettings { settings ->
-            handler.post { if (connection === link) displaySettings(settings) }
+    private fun syncSettings(
+        link: DeviceLink, profile: DeviceProfile, protocol: DeviceProtocol, boundDetails: Boolean = false,
+    ) {
+        // Keep the overall deadline. Once noise is known, a silent optional query
+        // should not lock every control for the remainder of the session.
+        fun progress(next: String, update: () -> Unit = {}) {
+            handler.post {
+                if (connection !== link) return@post
+                update()
+                if (boundDetails) {
+                    detailTimeout?.let(handler::removeCallbacks)
+                    val deadline = Runnable {
+                        finishCheck(link, "$next did not respond. Earlier readings are shown.")
+                    }
+                    detailTimeout = deadline
+                    handler.postDelayed(deadline, 2_500)
+                }
+                renderDevices()
+            }
+        }
+        val readings = protocol.readSettings { settings ->
+            if (settings.noise != null) progress("Startup") { displaySettings(settings) }
+            else handler.post { if (connection === link) { displaySettings(settings); renderDevices() } }
         }
         if (profile.eqPresets.isNotEmpty()) {
+            progress("Equalizer")
             val index = protocol.readEqualizer()
-            handler.post { if (connection === link) equalizerIndex = index }
+            progress("Spatial audio") { equalizerIndex = index }
         }
         if (profile.spatialModes.isNotEmpty()) {
             val spatial = protocol.readSpatial()
-            handler.post { if (connection === link) spatialMode = spatial }
+            progress("LDAC") { spatialMode = spatial }
             val ldac = protocol.readLdac()
-            handler.post { if (connection === link) ldacEnabled = ldac }
+            progress("Low latency") { ldacEnabled = ldac }
         }
         if (profile.supportsDeviceDetails) {
-            val versions = protocol.readFirmware()
-            handler.post { if (connection === link) firmware = versions }
             val latency = protocol.readLowLatency()
-            handler.post { if (connection === link) lowLatency = latency }
+            val versions = protocol.startupFirmware
+            progress("Gestures") {
+                lowLatency = latency
+                if (versions != null) firmware = versions
+            }
         }
-        if (profile.gestureChoices.isNotEmpty()) syncGestures(link, protocol)
+        if (profile.gestureChoices.isNotEmpty()) {
+            // Prioritize the reporting side. Missing sides remain available for a manual retry.
+            val sides = readings.reportingSides
+            for (ear in sides) {
+                progress("${ear.label} earbud gestures")
+                readSide(link, protocol, ear)
+            }
+        }
     }
 
-    private fun syncGestures(link: DeviceLink, protocol: DeviceProtocol) {
-        for (earbud in Earbud.entries) {
-            val assignments = protocol.readGestures(earbud)
-            handler.post {
-                if (connection === link) gestureAssignments[earbud] = assignments
+    private fun readSide(link: DeviceLink, protocol: DeviceProtocol, earbud: Earbud) {
+        val assignments = protocol.readGestures(earbud)
+        handler.post {
+            if (connection === link) {
+                gestureAssignments[earbud] = assignments
+                renderDevices()
             }
         }
     }
@@ -457,10 +742,28 @@ class MainActivity : ComponentActivity() {
         if (connection !== link) return
         cancelConnection()
         renderDevices()
+        record(message.ifEmpty { "Waiting for confirmation" })
         screen.statusText = message
+        drainReconnect()
+        readMissingGestures()
+        scheduleProbe()
+    }
+
+    // One dedicated read if the longer settings session ended before both sides replied.
+    private fun readMissingGestures() {
+        if (!pendingGestureRead || connection != null) return
+        pendingGestureRead = false
+        val target = selected ?: return
+        val missing = snapshot.reportingSides.ifEmpty { Earbud.entries.toList() }.any { it !in gestureAssignments }
+        if (section == Section.GESTURES && target.profile.gestureChoices.isNotEmpty() &&
+            missing && target in backend.availability().targets) {
+            runOperation(target, readGestures = true)
+        }
     }
 
     private fun cancelConnection() {
+        detailTimeout?.let(handler::removeCallbacks)
+        detailTimeout = null
         timeout?.let(handler::removeCallbacks)
         timeout = null
         val link = connection

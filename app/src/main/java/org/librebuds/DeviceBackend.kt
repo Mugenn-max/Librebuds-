@@ -17,6 +17,8 @@ internal interface DeviceLink : Closeable {
 
 internal interface DeviceBackend {
     val supportsSystemSettings: Boolean
+    fun observeConnections(onConnected: (String) -> Unit): Closeable = Closeable {}
+    fun findConnected(result: (Set<String>) -> Unit) = result(emptySet())
     fun availability(): DeviceAvailability
     fun requestPermission()
     fun openSystemSettings()

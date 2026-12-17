@@ -6,7 +6,7 @@ import java.io.OutputStream
 import java.util.concurrent.LinkedBlockingQueue
 
 internal enum class SimulationScenario {
-    STANDARD, MISSING_CASE, CONNECTION_FAILURE, FIRST_CONNECT_FAILURE, STALLED_READ,
+    STANDARD, PRECONNECTED, LEFT_DOCKED, RIGHT_DOCKED, RIGHT_ONLY, STALLED_FIRMWARE, INTERRUPTED_SYNC, MISSING_CASE, CONNECTION_FAILURE, FIRST_CONNECT_FAILURE, STALLED_READ,
 }
 
 internal data class SimulationState(
@@ -30,6 +30,10 @@ internal class Ep10Simulator(
         val packet = request.map { it.toInt() and 255 }
         if (packet.size < 2 || packet[0] != 0xba) throw IOException("Invalid simulated request")
         val payload = packet.drop(2)
+        if (scenario == SimulationScenario.STALLED_FIRMWARE && packet[1] == 0x19) return emptyList()
+        if (scenario == SimulationScenario.INTERRUPTED_SYNC && packet[1] == 0x74) {
+            throw IOException("Simulated settings interruption before gestures")
+        }
         if (scenario == SimulationScenario.STALLED_READ && packet[1] == 0x02) return emptyList()
 
         fun query(vararg response: ByteArray): List<ByteArray> {
@@ -106,6 +110,8 @@ internal class Ep10Simulator(
                     throw IOException("Unknown simulated gesture query")
                 }
                 val ear = payload[0]
+                if ((scenario == SimulationScenario.RIGHT_ONLY || scenario == SimulationScenario.LEFT_DOCKED) && ear == 0 ||
+                    scenario == SimulationScenario.RIGHT_DOCKED && ear == 1) return emptyList()
                 val pairs = state.gestures[ear].flatMapIndexed { layout, function -> listOf(layout, function) }
                 listOf(frame(0x8c, ear, *pairs.toIntArray()))
             }
@@ -139,7 +145,12 @@ internal class Ep10Simulator(
         add(frame(0x80, 0, 0, 0, 0, 0, 0, 0))
     }
 
-    private fun battery() = frame(0x02, 80, 0, 90, 1)
+    private fun battery() = when (scenario) {
+        SimulationScenario.RIGHT_ONLY -> frame(0x02, 255, 0, 90, 1)
+        SimulationScenario.LEFT_DOCKED -> frame(0x02, 0, 0, 90, 1)
+        SimulationScenario.RIGHT_DOCKED -> frame(0x02, 80, 0, 0, 1)
+        else -> frame(0x02, 80, 0, 90, 1)
+    }
     private fun firmware() = frame(0x19, 1, 0x12, 0x17, 0x12, 0x17)
     private fun frame(opcode: Int, vararg payload: Int): ByteArray =
         (intArrayOf(0xaa, opcode) + payload).map { it.toByte() }.toByteArray()

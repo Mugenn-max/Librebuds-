@@ -8,6 +8,7 @@ internal interface DeviceProtocol {
     fun readSpatial(): SpatialMode
     fun readLdac(): Boolean
     fun requestLdac(enabled: Boolean): Boolean
+    val startupFirmware: FirmwareVersions? get() = null
     fun readFirmware(): FirmwareVersions
     fun readLowLatency(): Boolean?
     fun setLowLatency(enabled: Boolean): LowLatencyChange

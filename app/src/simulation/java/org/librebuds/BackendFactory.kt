@@ -20,10 +20,9 @@ internal fun createBackend(activity: Activity): DeviceBackend {
             settings.gestures[ear][layout] = preferences.getInt("gesture_${ear}_$layout", current)
         }
     }
-    val scenario = SimulationScenario.entries.firstOrNull {
+    return SimulationBackend(settings, { SimulationScenario.entries.firstOrNull {
         it.name.equals(activity.intent.getStringExtra("scenario"), ignoreCase = true)
-    } ?: SimulationScenario.STANDARD
-    return SimulationBackend(settings, scenario) { state ->
+    } ?: SimulationScenario.STANDARD }) { state ->
         preferences.edit()
             .putInt("noise", state.noiseMode).putInt("anc", state.ancParameter)
             .putInt("eq", state.eqIndex).putInt("spatial", state.spatial)
@@ -40,7 +39,7 @@ internal fun createBackend(activity: Activity): DeviceBackend {
 
 private class SimulationBackend(
     private val state: SimulationState,
-    private val scenario: SimulationScenario,
+    private val currentScenario: () -> SimulationScenario,
     private val persist: (SimulationState) -> Unit,
 ) : DeviceBackend {
     private val target = DeviceTarget("ep10-pro-simulation", ep10Pro)
@@ -48,11 +47,15 @@ private class SimulationBackend(
 
     override val supportsSystemSettings = false
     override fun availability() = DeviceAvailability(false, true, listOf(target))
+    override fun findConnected(result: (Set<String>) -> Unit) {
+        result(if (currentScenario() == SimulationScenario.PRECONNECTED) setOf(target.id) else emptySet())
+    }
     override fun requestPermission() = Unit
     override fun openSystemSettings() = Unit
 
     override fun open(target: DeviceTarget): DeviceLink {
         if (target != this.target) throw IOException("Unknown simulated device")
+        val scenario = currentScenario()
         val shouldFail = scenario == SimulationScenario.CONNECTION_FAILURE ||
             (scenario == SimulationScenario.FIRST_CONNECT_FAILURE && attempts++ == 0)
         return SimulationLink(Ep10Simulator(state, scenario, persist), shouldFail)

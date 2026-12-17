@@ -2,6 +2,7 @@ name: Android APK
 
 on:
   push:
+    branches: ["**"]
   pull_request:
   workflow_dispatch:
 
@@ -20,8 +21,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: sdkmanager 'platforms;android-35'
-      - run: gradle --no-daemon testDebugUnitTest lintDebug assembleDebug
+      - run: sdkmanager 'platforms;android-35' 'build-tools;34.0.0'
+      - name: Test Android and simulated earbuds
+        run: gradle --no-daemon testDebugUnitTest testSimulationUnitTest lintDebug lintSimulation assembleDebug assembleSimulation assembleRelease
+      - name: Retain simulation screenshots and test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: LibreBuds-checks
+          path: |
+            app/build/reports/listening/
+            app/build/reports/tests/
+            app/build/reports/lint-results-*.html
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: LibreBuds-debug

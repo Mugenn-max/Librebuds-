@@ -1,26 +1,23 @@
-# Release preparation
+# Android beta releases
 
-Use JDK 17, Gradle 8.9 and Android SDK Platform 35. The local test APK is
-produced by:
+Use the [build environment](../README.md#development) and a clean checkout. Confirm the version name and increment the version code for each update.
 
 ```sh
-gradle --no-daemon testDebugUnitTest lintDebug assembleDebug
+gradle testDebugUnitTest testSimulationUnitTest lintDebug lintSimulation assembleDebug assembleSimulation assembleRelease
+bash tools/sign-release.sh /path/to/private/keystore librebuds
 ```
 
-The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions
-can package the same variant as the **LibreBuds-debug** artifact once the
-workflow is run on GitHub. This variant is for hardware testing. Android
-requires the same signing key for an in-place upgrade. An APK signed by a
-different developer or CI key cannot replace an existing installation.
+Keep the signing key and its password outside the repository with secure backups. Android requires the same signing identity for updates. The script prompts for credentials, verifies the APK signature, checks Bluetooth permissions and writes a SHA-256 checksum under `app/build/outputs/apk/release/`.
 
-Before public distribution, finish the on-device checks on V1.2.23, record
-supported and unsupported features, and choose the release version and
-signing process. Keep the production key outside the repository. Verify the
-signed APK with `apksigner verify`, inspect the permissions with
-`aapt dump permissions`, and publish a SHA-256 checksum next to the APK.
-Confirm a fresh install and an upgrade from the previous release signed with
-the same key.
+The v0.1.0-beta certificate SHA-256 fingerprint is `0fa6023c9833c0e0eff434a84403d4d1f72730e5d32b104ef3d2a3d37a635e2e`.
 
-Audit committed paths and staged changes for raw captures, Bluetooth
-addresses, credentials and signing files. Confirm the distributed APK
-declares only Bluetooth permissions. Publish a release only after approval.
+Publish the signed APK with a versioned filename and regenerate its checksum after renaming. Attach both files to a GitHub prerelease tagged at the tested commit. Verify the uploaded checksum and tag. Keep debug, simulation and unsigned builds out of release assets.
+
+## Before a stable release
+
+- Verify Nearby devices approval, Bluetooth enablement and reconnection with an already paired EP10 Pro.
+- Dock and remove each side in turn. Check battery labels, timeouts, mode changes and gesture availability.
+- Check hardware preset readback and local EQ import/export on a phone.
+- Confirm that installing a signed update preserves local profiles.
+
+Record device and firmware details alongside [hardware evidence](protocol.md). Simulated results alone cannot verify Bluetooth behavior.

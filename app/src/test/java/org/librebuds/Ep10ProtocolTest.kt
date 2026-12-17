@@ -8,6 +8,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class Ep10ProtocolTest {
+    @Test fun inferDockingOnlyWithCaseAndLivePartner() {
+        assertEquals(listOf(Earbud.RIGHT), EarbudSettings(0, 85, 40).reportingSides)
+        assertEquals(listOf(Earbud.LEFT), EarbudSettings(90, 0, 40).reportingSides)
+        for (reading in listOf(EarbudSettings(0, 85), EarbudSettings(0, 0, 80), EarbudSettings(0, null, 90))) {
+            assertEquals(false, reading.inCase(Earbud.LEFT))
+            assertEquals(0, reading.left)
+        }
+    }
+
     @Test
     fun decodesCapturedStartupReportsAndRequestsOnlyReadback() {
         // State reports from the captures, without the unrelated device records.
@@ -26,6 +35,20 @@ class Ep10ProtocolTest {
         assertEquals(EarbudSettings(100, 100, 100, NoiseSetting.CUSTOM_5.state), settings)
         assertEquals(EarbudSettings(left = 100, right = 100), snapshots.first())
         assertArrayEquals(bytes(0xba, 0x02, 0xba, 0x33, 0xba, 0x01), output.toByteArray())
+    }
+
+    @Test
+    fun eitherBatteryCanBeMissingWithoutBlockingNoiseOrEq() {
+        for ((left, right) in listOf(255 to 90, 80 to 255)) {
+            val replies = bytes(0xaa, 2, left, 0, right, 1, 0xaa, 0x27, 50, 0,
+                0xaa, 0x33, 2, 255, 0xaa, 0x30, 1)
+            val output = ByteArrayOutputStream()
+            val protocol = Ep10Protocol(replies.inputStream(), output)
+            assertEquals(EarbudSettings(left.takeIf { it <= 100 }, right.takeIf { it <= 100 },
+                50, NoiseSetting.TRANSPARENCY.state), protocol.readSettings {})
+            assertEquals(1, protocol.readEqualizer())
+            assertArrayEquals(bytes(0xba, 2, 0xba, 0x33, 0xba, 0x30), output.toByteArray())
+        }
     }
 
     @Test

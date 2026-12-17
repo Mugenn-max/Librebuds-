@@ -33,9 +33,11 @@ The official app repeatedly sends `BA 02` early in a connection and receives
 the control screen, the app sends `BA 01` and receives a series of status
 reports, including battery and case. It also sends `BA 33`, `BA 35` and
 `BA 3B`; some reconnects show `BA 33` receiving its reply before `BA 01`.
-LibreBuds uses a reduced sequence, `BA 02` then `BA 33` after a valid battery
-response, with `BA 01` after ANC if case data is still missing. The owner confirmed the read-only build works on V1.2.23. Fields that never arrive stay
+LibreBuds uses a reduced sequence, `BA 02` then `BA 33` after a complete battery
+frame, with `BA 01` after ANC if case data is still missing. The owner confirmed the read-only build works on V1.2.23. Fields that never arrive stay
 unavailable after the foreground timeout.
+
+The decoder checks each side tag and percentage independently. A missing or out-of-range percentage never supplies a value for the opposite side. Single-side tests use synthetic four-byte reports with 255 for an unknown percentage. Actual single-earbud framing and ANC support remain unverified. After a noise report, normal refresh allows 2.5 seconds per optional step within the existing 12-second session deadline. Automatic gesture queries target sides with readings. The UI infers “In case” from a zero reading when the opposite side reports charge and the case level is available. This heuristic needs hardware verification.
 
 ## Reference evidence and licensing
 

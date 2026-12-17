@@ -1,67 +1,46 @@
 # LibreBuds
 
-LibreBuds is a native Android 10+ companion app for wireless earbuds.
-This debug build reads left, right and case battery and the current noise
-mode from the Baseus Bass EP10 Pro over Classic Bluetooth. The protocol
-was confirmed on firmware V1.2.23. The owner verified installation,
-connection, all three batteries at 100%, and all three noise modes.
-Lower battery percentages still need hardware verification.
+An offline Android companion for **Baseus Bass EP10 Pro** earbuds. Requires Android 10 or newer. Hardware testing so far covers firmware V1.2.23.
 
-The noise-control build adds Normal, Transparency, and ANC selection through
-Adaptive, Indoor, Outdoor, Commuting, or Custom levels 1–5. It reads the
-setting back after the earbuds acknowledge a change and reports a rejection
-or a mismatch. The owner verified every noise control on V1.2.23 with LDAC disabled.
+[Download the signed v0.1.0 beta](https://github.com/Mugenn-max/Librebuds-/releases/tag/v0.1.0-beta)
 
-All seven EQ presets and persistence after refresh were hardware-verified
-on EP10 Pro V1.2.23. The owner also verified all three spatial modes with LDAC off,
-Cinema persistence, LDAC detection, and the app’s spatial guard. LDAC switching
-and first-connect readback also passed the owner’s hardware test.
+**Switching from a test APK?** Export your saved EQ adjustments first. Android requires you to uninstall the debug build before installing the signed beta. Uninstalling clears local profiles and preferences.
 
-The gesture test build reads both earbuds and verifies edits for a limited
-set of captured assignments. See the [targeted capture guide](docs/targeted-captures.md)
-for evidence needed by the remaining features.
+| Home | Equalizer | One earbud in the case |
+| --- | --- | --- |
+| <img src="docs/screenshots/home.png" width="250" alt="Battery and noise controls"> | <img src="docs/screenshots/vocal.png" width="250" alt="Eight-band Vocal curve"> | <img src="docs/screenshots/docked.png" width="250" alt="Single-earbud battery display"> |
 
-Pair your earbuds in Android Settings, close the Baseus app, then open
-LibreBuds and select the paired EP10 Pro under **Device**. The app closes the connection
-after each read or change. Select **Refresh settings** to read again. The
-app remembers your selection locally and refreshes on launch and when
-returning from the background. Automatic refresh reads both earbuds’ gesture
-assignments and does not change settings. It follows Android's light or dark theme and has no
-internet permission, accounts, telemetry or background service.
+Screenshots use simulated earbud readings.
 
-## Navigation
+## Connect
 
-- **Home** shows the selected earbuds, last reported batteries, noise modes and ANC profiles.
-- **Sound** groups EQ, spatial audio, Low Latency Mode and LDAC. Custom EQ drafts stay on your phone.
-- **Gestures** shows each earbud separately, with menus for editable actions.
-- **Device** manages selection and refresh, reads earbud firmware, and includes the offline dual-device guide.
+1. Pair the earbuds in Android settings and close the Baseus app.
+2. Open LibreBuds. Allow Nearby devices on Android 12+ and enable Bluetooth when prompted.
+3. LibreBuds tries to recognize a connected pair. If needed, choose your paired EP10 Pro under **Device**.
 
-Unavailable readings appear when the app has no reported value. Unsupported
-controls remain visible as labels where they help explain a section.
+## Controls
 
-## Build
+- **Home** shows left, case and right batteries. Swipe for numbers only. Pick Off, Transparency, Adaptive or ANC and adjust the ANC profile.
+- **Equalizer** offers seven hardware presets. Bass boost selects Deep Bass. Vocal and custom curves are local adjustments. LibreBuds does not process phone audio or send custom filters to the earbuds.
+- **Playback** includes spatial audio, LDAC and low latency. Available combinations depend on the earbuds.
+- **Gestures** supports a limited set of assignments. **Device** shows firmware, connection details and refresh controls.
 
-Use JDK 17, Gradle 8.9, and Android SDK Platform 35. Set `ANDROID_HOME` to
-your Android SDK directory and run:
+Open **Equalizer → Profiles** to start with a preset or a flat curve. Import Wavelet GraphicEQ text or EasyEffects output EQ JSON. Import samples eight bands from the left channel and rounds to whole dB within ±6 dB. It omits preamp, filter shapes, Q and other effects. Edit within ±12 dB and export the adjustments to Wavelet. For relative adjustments, keep the matching hardware preset active.
+
+## Beta limitations and privacy
+
+“In case” is an estimate when one bud reports zero, the other has charge and the case reports a level. Reconnection, single-bud controls and docking updates still need hardware confirmation. If settings time out, wake both earbuds and refresh. Firmware updates, reset and locator ringing are unsupported.
+
+LibreBuds has no internet permission, accounts or telemetry. For a [bug report](https://github.com/Mugenn-max/Librebuds-/issues), use **Device → Connection diagnostics → Copy report**. Review it before sharing and describe what happened and which earbuds were out of the case. The report excludes Bluetooth addresses and device nicknames.
+
+## Development
+
+Use JDK 17, Gradle 8.9, Android SDK Platform 35 and Build Tools 34.0.0. Set `ANDROID_HOME` to the SDK directory.
 
 ```sh
-gradle testDebugUnitTest lintDebug assembleDebug
+gradle testDebugUnitTest testSimulationUnitTest lintDebug lintSimulation assembleDebug
 ```
 
-The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. On GitHub,
-open a successful **Android APK** Actions run and download **LibreBuds-debug**
-under **Artifacts**.
+See [testing](docs/testing.md), [protocol evidence and references](docs/protocol.md), [contributing](CONTRIBUTING.md) and [release preparation](docs/release.md).
 
-The device profile identifies the supported paired names and connection endpoint.
-The RFCOMM adapter owns the socket. The activity manages permission, timeout
-and connection status. The EP10 Pro decoder reads complete frames from the socket stream and
-publishes only the settings returned by the earbuds.
-
-See [protocol evidence](docs/protocol.md) and the
-[device contribution guide](CONTRIBUTING.md).
-
-LibreBuds is available under the [MIT License](LICENSE).
-
-See [release preparation](docs/release.md) for signing, distribution and verification.
-
-For an isolated emulator run and protocol simulation, see [local testing](docs/testing.md).
+LibreBuds uses the [MIT License](LICENSE). Doto is distributed under the [SIL Open Font License](app/src/main/assets/licenses/Doto-OFL.txt).

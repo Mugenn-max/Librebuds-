@@ -20,3 +20,6 @@ captures/
 *.pem
 *.key
 .env*
+*.p12
+*.pfx
+__pycache__/

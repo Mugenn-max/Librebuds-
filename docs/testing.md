@@ -33,7 +33,7 @@ APK stays off the emulator. Test output goes to
 emulator and test logs, and screenshots. A UI failure also retains the
 current screenshot, accessibility hierarchy and recent isolated logcat.
 Set `LIBREBUDS_VISUAL_REVIEW=1` for a shorter compact dark-mode capture of
-Home, Sound, Gestures, Device and the custom EQ editor.
+the dashboard, dedicated EQ screen, gesture controls and device details.
 Correct failures and rerun the same command. Use hardware acceleration on
 hosts that provide it. On Linux the runner checks for usable `/dev/kvm`
 before building. An explicit `LIBREBUDS_ALLOW_SOFTWARE_EMULATION=1` opts
@@ -58,14 +58,9 @@ and gesture persistence, EQ conflict cancellation, visibility of the
 custom intensity control, and saving and reopening a local EQ profile. The emulator run remains the check for
 real Android layout, touch input, process restarts, and screenshots.
 
-## Verified host setup
+## GitHub checks
 
-The command sandbox hid `/dev/kvm`. A read-only host check outside the
-sandbox confirmed KVM API version 12 and usable AMD acceleration.
-The full system image fit on the host's larger temporary filesystem.
-The emulator still needed more writable-disk headroom than `/tmp`
-provided. Setting `LIBREBUDS_AVD_ROOT=/var/tmp` let it boot from
-that same SDK image without downloading another copy.
+Pushes to branches and pull requests run unit and simulation tests, lint and APK builds. The Android APK workflow retains reports and previews. Run the separate simulation workflow manually for full emulator interaction checks.
 
 ## Evidence boundaries
 

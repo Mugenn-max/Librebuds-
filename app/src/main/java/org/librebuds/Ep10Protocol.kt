@@ -10,8 +10,20 @@ internal data class EarbudSettings(
     val case: Int? = null,
     val noise: NoiseState? = null,
 ) {
+    // BP1-family devices can report zero for a seated bud. Keep the raw values
+    // and only infer docking with a case report and a live opposite side.
+    fun inCase(side: Earbud): Boolean = case != null && when (side) {
+        Earbud.LEFT -> left == 0 && (right ?: 0) > 0
+        Earbud.RIGHT -> right == 0 && (left ?: 0) > 0
+    }
+
+    val reportingSides: List<Earbud>
+        get() = Earbud.entries.filter { side ->
+            (if (side == Earbud.LEFT) left else right) != null && !inCase(side)
+        }
+
     val complete: Boolean
-        get() = left != null && right != null && case != null && noise != null
+        get() = (left != null || right != null) && case != null && noise != null
 }
 
 internal enum class NoiseMode(val label: String) {
@@ -46,7 +58,7 @@ internal class Ep10Protocol(
                 settings = updated
                 publish(settings)
             }
-            if (opcode == 0x02 && settings.left != null && !requestedNoise) {
+            if (opcode == 0x02 && !requestedNoise) {
                 requestedNoise = true
                 request(0x33)
             }
@@ -136,16 +148,20 @@ internal class Ep10Protocol(
         startupPending = false
     }
 
+    override var startupFirmware: FirmwareVersions? = null
+        private set
+
+    private fun decodeFirmware(payload: IntArray): FirmwareVersions? {
+        if (payload[0] != 1) return null
+        fun version(revision: Int, patch: Int) =
+            "${revision ushr 4}.${revision and 0xf}.$patch"
+        return FirmwareVersions(version(payload[1], payload[2]), version(payload[3], payload[4]))
+    }
+
     override fun readFirmware(): FirmwareVersions {
         finishStartup()
         request(0x19)
-        return awaitReply { opcode, payload ->
-            if (opcode == 0x19 && payload[0] == 1) {
-                fun version(revision: Int, patch: Int) =
-                    "${revision ushr 4}.${revision and 0xf}.$patch"
-                FirmwareVersions(version(payload[1], payload[2]), version(payload[3], payload[4]))
-            } else null
-        }
+        return awaitReply { opcode, payload -> if (opcode == 0x19) decodeFirmware(payload) else null }
     }
 
     override fun readLowLatency(): Boolean? {
@@ -268,7 +284,7 @@ internal class Ep10Protocol(
 
     private fun readPayload(opcode: Int): IntArray = when (opcode) {
         0x02 -> IntArray(4) { readByte() }.also { if (validBattery(it)) receivedBattery = true }
-        0x19 -> IntArray(5) { readByte() }
+        0x19 -> IntArray(5) { readByte() }.also { startupFirmware = decodeFirmware(it) }
         0x21 -> IntArray(3) { readByte() }
         0x27, 0x33 -> IntArray(2) { readByte() }
         0x24, 0x30, 0x31, 0x34, 0x36, 0x42, 0x43, 0x74, 0x75 -> intArrayOf(readByte())
@@ -293,8 +309,10 @@ internal class Ep10Protocol(
     private fun applyReply(
         settings: EarbudSettings, opcode: Int, payload: IntArray,
     ): EarbudSettings = when (opcode) {
-        0x02 -> if (validBattery(payload)) settings.copy(left = payload[0], right = payload[2])
-            else settings
+        0x02 -> settings.copy(
+            left = payload[0].takeIf { payload[1] == 0 && it in 0..100 },
+            right = payload[2].takeIf { payload[3] == 1 && it in 0..100 },
+        )
 
         0x27 -> if (payload[0] in 0..100 && payload[1] in 0..1) {
             settings.copy(case = payload[0])
@@ -306,7 +324,7 @@ internal class Ep10Protocol(
     }
 
     private fun validBattery(payload: IntArray): Boolean =
-        payload[1] == 0 && payload[3] == 1 && payload[0] in 0..100 && payload[2] in 0..100
+        (payload[1] == 0 && payload[0] in 0..100) || (payload[3] == 1 && payload[2] in 0..100)
 
     private fun decodeNoise(payload: IntArray): NoiseState? = when (payload[0]) {
         0 -> NoiseState(NoiseMode.NORMAL)
