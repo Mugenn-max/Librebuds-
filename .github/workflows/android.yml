@@ -21,7 +21,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: sdkmanager 'platforms;android-35' 'build-tools;34.0.0'
+      - run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;34.0.0'
       - name: Test Android and simulated earbuds
         run: gradle --no-daemon testDebugUnitTest testSimulationUnitTest lintDebug lintSimulation assembleDebug assembleSimulation assembleRelease
       - name: Retain simulation screenshots and test results

@@ -1,7 +1,5 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
-    <path android:fillColor="@color/surface" android:pathData="M12,2H36Q46,2 46,12V36Q46,46 36,46H12Q2,46 2,36V12Q2,2 12,2Z" />
-    <path android:strokeColor="@color/primary" android:strokeWidth="2.75"
-        android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M8,25H15L19,13L24,34L29,12L33,25H40" />
-</vector>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/surface" />
+    <foreground android:drawable="@drawable/ic_buds_mark" />
+    <monochrome android:drawable="@drawable/ic_buds_mark" />
+</adaptive-icon>
