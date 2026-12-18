@@ -1,13 +1,12 @@
-# EP10 Pro protocol evidence
+# EP10 Pro Bluetooth protocol
 
-Target hardware is the Baseus Bass EP10 Pro running V1.2.23.
+These notes cover the Baseus Bass EP10 Pro on firmware V1.2.23. Other models may use different commands even if they advertise the same Bluetooth service.
 
 ## Capture findings
 
-All three owner-provided Android H4 snoops were readable. BlueZ `btmon` decoded
-the SDP, L2CAP and RFCOMM traffic, and a local parser compared direction and
-payload lengths after stripping RFCOMM headers and FCS. Capture order below
-follows the submitted list.
+BlueZ `btmon` decoded SDP, L2CAP and RFCOMM in three Android H4 captures.
+A separate parser stripped the RFCOMM headers and FCS to compare payload
+lengths and packet direction.
 
 | Capture | RFCOMM DLCIs carrying control data | Relevant observations |
 | --- | --- | --- |
@@ -33,11 +32,19 @@ The official app repeatedly sends `BA 02` early in a connection and receives
 the control screen, the app sends `BA 01` and receives a series of status
 reports, including battery and case. It also sends `BA 33`, `BA 35` and
 `BA 3B`; some reconnects show `BA 33` receiving its reply before `BA 01`.
-LibreBuds uses a reduced sequence, `BA 02` then `BA 33` after a complete battery
-frame, with `BA 01` after ANC if case data is still missing. The owner confirmed the read-only build works on V1.2.23. Fields that never arrive stay
-unavailable after the foreground timeout.
+LibreBuds sends `BA 02`, waits for a complete battery frame, then sends
+`BA 33`. If the case reading is still missing after the ANC reply, it
+sends `BA 01`. This sequence worked on V1.2.23. Missing fields stay
+unavailable when the session times out.
 
-The decoder checks each side tag and percentage independently. A missing or out-of-range percentage never supplies a value for the opposite side. Single-side tests use synthetic four-byte reports with 255 for an unknown percentage. Actual single-earbud framing and ANC support remain unverified. After a noise report, normal refresh allows 2.5 seconds per optional step within the existing 12-second session deadline. Automatic gesture queries target sides with readings. The UI infers “In case” from a zero reading when the opposite side reports charge and the case level is available. This heuristic needs hardware verification.
+The decoder checks each side and percentage independently. The single-bud
+tests use synthetic four-byte reports with 255 for an unknown percentage.
+The app shows "In case" when one bud reports zero charge, the other reports
+a positive charge and the case level is available. A real single-bud capture
+would help check this assumption, the packet format and ANC behavior.
+
+After the noise report, each optional read gets up to 2.5 seconds within
+the 12-second session limit. Automatic gesture queries target sides with readings.
 
 ## Reference evidence and licensing
 
@@ -62,35 +69,34 @@ material. Preserve copyright and permission notices if importing MIT-licensed co
   source review instead reports an exact EP10 Pro name guard for Classic with
   the unwrapped branch. The Android Classic code uses the standard SPP UUID.
   A bare GATT notification is a complete message. An RFCOMM socket read can
-  split or combine messages. The EP10 Pro capture needs to resolve which
-  transport and frame boundaries are actually used.
+  split or combine messages. All three captures here show unwrapped
+  RFCOMM traffic.
   [EP10 Pro profile](https://github.com/hoan02/b4s/blob/8fd9ff989bcfdeeb54f0bef070475ab3dcbfe132/src-tauri/catalog/models/bass-ep10-pro.json)
   [Android transport review](https://github.com/hoan02/b4s/blob/8fd9ff989bcfdeeb54f0bef070475ab3dcbfe132/docs/protocol/android-transport-source.md)
 
 ## Protocol verification table
 
-Capture confirmation records what the official app and earbuds exchanged.
-Hardware testing records what LibreBuds has demonstrated on a physical unit.
-Battery and startup reads use the hardware-verified path. The app sends the
-noise write only after the user chooses a setting and the device answers a
-noise query on that socket.
+The captures show what the official app sent and received. The last column
+records tests with LibreBuds on the same pair. LibreBuds reads battery and
+startup settings on connection. It sends a noise change only after you select
+a mode and the earbuds answer a noise query on that socket.
 
-| Feature | Reference-derived expectation | Capture-confirmed on EP10 Pro V1.2.23 | LibreBuds hardware-tested |
+| Feature | Other projects | Official app captures | Tests with LibreBuds |
 | --- | --- | --- | --- |
-| Control endpoint and framing | B4S Android analysis predicts Classic SPP and the unwrapped branch. baseus-desktop documents bare BP1 Pro framing over RFCOMM. | SDP UUID 1101, server channel 1, bare BA/AA, no application checksum observed. All three captures. | Connection confirmed by the owner. |
-| Bud batteries | B4S documents `BA 02` and a four-byte battery payload. | `BA 02` → `AA 02 64 00 64 01`. The middle and last bytes identify left and right. All three captures. | Left and right matched the Baseus app at 100%. The owner later confirmed LibreBuds and Baseus matched at 80% left and 90% right. |
-| Case battery and startup | BP1 notes identify `AA 27`. B4S describes `BA 01` as a state reread and also lists a separate case query. | `AA 27 64 00` arrives without a dedicated case query and in startup exchanges. All three captures. The second payload byte was always zero here. | Case matched the Baseus app at 100%, including the later lower-earbud-battery test. Lower case levels are pending. |
+| Control endpoint and framing | B4S Android analysis predicts Classic SPP and the unwrapped branch. baseus-desktop documents bare BP1 Pro framing over RFCOMM. | SDP UUID 1101, server channel 1, bare BA/AA, no application checksum observed. All three captures. | Connected successfully. |
+| Bud batteries | B4S documents `BA 02` and a four-byte battery payload. | `BA 02` → `AA 02 64 00 64 01`. The middle and last bytes identify left and right. All three captures. | Both apps showed 100% for each bud, then 80% left and 90% right in a later test. |
+| Case battery and startup | BP1 notes identify `AA 27`. B4S describes `BA 01` as a state reread and also lists a separate case query. | `AA 27 64 00` arrives without a dedicated case query and in startup exchanges. All three captures. The second payload byte was always zero here. | Both apps showed 100% for the case in both tests. Lower case levels remain untested. |
 | Current noise mode | B4S predicts `BA 33` / `AA 33` and documents a longer payload in parts of its implementation. | `BA 33` → four-byte `AA 33 mode parameter`: normal `00 FF`, ANC `01 xx`, transparency `02 FF`. All three captures. | Normal, ANC and Transparency individually confirmed. |
-| ANC changes and profiles | B4S documents `BA 34 mode parameter` and parameters `65`–`68` plus custom levels 1–5. | Observed custom levels and four environment selectors. `AA 34 01` is success followed by separate `AA 33` readback. Captures include `AA 34 0B` rejection. The exact UI action chronology is unavailable. | Owner verified Normal, Transparency, all four ANC profiles and all five custom levels with LDAC disabled. |
+| ANC changes and profiles | B4S documents `BA 34 mode parameter` and parameters `65`–`68` plus custom levels 1–5. | Observed custom levels and four environment selectors. `AA 34 01` is success followed by separate `AA 33` readback. Captures include `AA 34 0B` rejection. The exact UI action chronology is unavailable. | Normal, Transparency, all four ANC profiles and all five custom levels worked with LDAC off. |
 | Firmware version | BP1-family references describe `BA 19`; BP1 Ultra notes decode major/minor nibbles plus a decimal patch byte. | `BA 19` returned `AA 19 01 12 17 12 17`, which decodes as 1.2.23 for both earbuds and matches the reported test firmware. | LibreBuds display check pending. |
 | Low Latency Mode | B4S identifies the BP1 family `AA 23` game-mode state and `BA 24` write. | `BA 24 01/00` returned `AA 24 01`, followed separately by `AA 23 01/00`. A startup burst also reports `AA 23`. | LibreBuds switching and LDAC guard pending. |
 | Custom EQ | B4S describes BP1 Pro custom index 101, eight bands and gain encoding. | EP10 Pro captures contain factory filter writes, but no labeled eight-band custom write or individual filter readback. | Eight-band editor saves local profiles only. Applying to earbuds is pending. |
 | Rename and defaults | Reference models use differing device-setting paths. | EP10 Pro returned `AA 36 01`, but there is no captured rename or reset write and readback. | Local rename and forget only. Reset pending. |
-| LDAC | B4S predicts `BA 74` query and `BA 75 00/01` change. | `AA 74 00/01` and `AA 75 01` observed, including both requested values in captures 2 and 3. Codec restrictions still need an isolated test. | Owner verified LDAC detection and switching with readback after reconnect on V1.2.23. |
-| EQ presets | B4S identifies `BA 30` / `AA 30` for preset index and `BA 31` for the filter data. | Capture 2 has independent preset index and filter write exchanges. `BA 31` writes carried indices 00, 01, 03, 07–0A and six or seven filter tuples. `AA 31 01` acknowledged the writes, and a later `AA 30 0A` reported the last index. All seven preset payloads match the BP1 Pro reference byte for byte, supporting its labels. Custom filter readback remains unresolved. | Owner verified all seven presets and persistence after refresh on V1.2.23. |
+| LDAC | B4S predicts `BA 74` query and `BA 75 00/01` change. | `AA 74 00/01` and `AA 75 01` observed, including both requested values in captures 2 and 3. Codec restrictions still need an isolated test. | LibreBuds detected and switched LDAC. The setting matched after reconnecting. |
+| EQ presets | B4S identifies `BA 30` / `AA 30` for preset index and `BA 31` for the filter data. | Capture 2 has independent preset index and filter write exchanges. `BA 31` writes carried indices 00, 01, 03, 07–0A and six or seven filter tuples. `AA 31 01` acknowledged the writes, and a later `AA 30 0A` reported the last index. All seven preset payloads match the BP1 Pro reference byte for byte, supporting its labels. Custom filter readback remains unresolved. | All seven presets worked and survived a refresh. |
 | Gestures | B4S's experimental EP10 Pro catalog selects legacy. | `AA 8B 01` advertises v2, and captures 2 and 3 contain v2 exchanges. In capture 3, `BA 8C side FF` returns the side followed by four layout/function pairs. `BA 8D side layout function` returned the two-byte payload `01 01`; a later query exposed updated assignments. Base action labels follow the reference mapping. Child mappings remain unresolved. | LibreBuds readback and limited edits await hardware testing. |
 | Find Device | B4S predicts `BA 10` with side and start/stop payload. | Capture 3 shows side selectors 00 and 01, each with start 01 and stop 00. All four requests returned `AA 10 01`. That reply acknowledges the request. Actual sound and stop behavior, especially after disconnect, await validation. | Pending |
-| Spatial audio | B4S maps values 00/01/02 to Normal/Music/Cinema and treats `AA 43` as status. | `BA 42` / `AA 42` read state. `BA 43 00/01/02` writes, and `AA 43 01` acknowledges success. Capture 1 shows two Music requests rejected with `0B` during an LDAC-enabled session. | Owner verified all three modes with LDAC off and Cinema persistence. With LDAC on, LibreBuds blocked Music and Cinema without sending a write. |
+| Spatial audio | B4S maps values 00/01/02 to Normal/Music/Cinema and treats `AA 43` as status. | `BA 42` / `AA 42` read state. `BA 43 00/01/02` writes, and `AA 43 01` acknowledges success. Capture 1 shows two Music requests rejected with `0B` during an LDAC-enabled session. | All three modes worked with LDAC off. Cinema stayed selected after refresh. With LDAC on, LibreBuds blocked Music and Cinema without sending a write. |
 | Dynamic Sound, Bass Boost and Dynamic Balance | Reference family has a bass state opcode, with incomplete EP10 Pro coverage. | Captures 2 and 3 show `BA 92` / `AA 92` and short and long `AA 91` reports. In capture 2, mode 01 returned an extra intensity byte at each of 01, 02 and 03; modes 00 and 02 returned a single state byte. Mapping those modes to the official app labels and identifying an explicit read query still require a targeted capture. | Pending |
 
 The shared BP1 Pro and EP10 Pro command families support further comparison.
@@ -115,7 +121,7 @@ and three `AA 34 0B` rejections. The captures alone do not establish the
 cause of that rejection. LibreBuds queries `BA 33` after either a success
 or a rejection and shows the reported state. A missing reply or transport
 failure leaves the write outcome unverified. Writes are never retried
-automatically. The owner tested all eleven controls successfully on V1.2.23
+automatically. All eleven controls worked on V1.2.23
 with LDAC disabled. Behavior with LDAC enabled still needs verification.
 
 ## EQ and spatial audio
@@ -128,10 +134,17 @@ audio directly, the device's EQ index is queried to detect any change.
 Whether this firmware internally changes the applied filter curve without
 changing its reported EQ index remains unverified.
 
-The custom editor supports named local drafts, editing, renaming, deleting
-and resetting eight bands. Its ±6 dB range and 1 dB step are local editing
-choices, informed by the official graph and subject to hardware validation.
-There is no device write path or active earbud profile indication for drafts.
+The eight-band editor uses 1 dB steps. You can edit and export up to ±12 dB.
+Profiles saved on the phone and imported curves are limited to ±6 dB.
+LibreBuds never sends those curves to the earbuds.
+
+[CurveImport.kt](../app/src/main/java/org/librebuds/CurveImport.kt) reads
+Wavelet GraphicEQ text or the output equalizer in EasyEffects JSON. For a
+split stereo EQ it uses the left channel. It interpolates the gain at each
+band on a logarithmic frequency scale and rounds to the nearest whole dB.
+Filter shapes, Q, preamp and other effects don't carry over. Wavelet export
+writes just the eight adjustments, so keep the original factory preset
+selected if you used it as a starting point.
 
 ## Equalizer presets
 
@@ -160,8 +173,7 @@ Before a user-requested spatial write, it queries LDAC on the same connection.
 It blocks Music and Cinema while the earbuds report LDAC enabled. Music
 rejection was observed in capture 1. Applying the same app restriction to Cinema is based on the reference codec
 guard. The hardware test confirmed the app guard for both modes. Firmware
-rejection of Cinema with LDAC enabled remains unverified. The owner also
-reported needing one refresh after the initial connection for correct readings.
+rejection of Cinema with LDAC enabled remains unverified. In an early test, the first connection needed a manual refresh.
 The app does not change LDAC when selecting a spatial mode. After any spatial
 write acknowledgement it reads back with `BA 42`, including after a rejection.
 The displayed LDAC value describes the earbud setting reported by `AA 74`,
@@ -174,13 +186,11 @@ The write is never automatically retried.
 The captured `BA 01` startup bursts ended with `AA 80`. Before querying EQ,
 spatial, or LDAC on that same socket, the app consumes the remainder of the
 burst. This prevents queued startup reports from satisfying those queries.
-The fix passed the regression test and the owner’s first-connect hardware retest.
+The regression test passed, and readings were correct on the first connection in a repeat hardware test.
 
 ## Gesture v2
 
-LibreBuds waits for a valid battery response and `AA 8B 01` before using the gesture v2 commands. Standalone gesture operations prime the session with the early `BA 02` read observed in the captures, followed by the `BA 01` state request if needed. A full refresh reuses its existing session and reads both sides automatically. It reads
-both earbuds with `BA 8C side FF` and displays all four assignments for
-each. Initial labels come from the reference action table. The APK offers
+LibreBuds waits for a valid battery response and `AA 8B 01` before using the gesture v2 commands. Standalone gesture operations prime the session with the early `BA 02` read observed in the captures, followed by the `BA 01` state request if needed. A full refresh reuses the session to query each available side with `BA 8C side FF` and displays all four assignments per side. Initial labels come from the reference action table. The APK offers
 None and Play / pause for single tap on either side. It also offers Play /
 pause and Previous track for left double and triple tap. Those are the
 observed old and new values for those slots; only the changed direction
@@ -213,10 +223,6 @@ The locator logs contain acknowledged start and stop packets; none records
 a timeout or audible state after a disconnect. The custom EQ logs still
 contain only labeled factory preset candidates. These gaps remain in the
 [targeted capture procedure](targeted-captures.md).
-
-Simulation scenarios use sanitized packet layouts. Passing simulation does
-not promote capture-confirmed or reference-derived behavior to hardware
-verification.
 
 ## Capture review
 

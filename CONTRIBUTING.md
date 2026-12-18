@@ -1,22 +1,19 @@
-# Contributing a device profile
+# Contributing to LibreBuds
 
-Start with the exact retail model, firmware, Android version, and which actions
-you tested. Describe the endpoint, wire format, and how you distinguished
-queries, per-setting writes, acknowledgements and unsolicited updates.
-Describe anything inferred from an app or another model as unverified.
+If you've got another pair of earbuds working with LibreBuds, feel free to open a pull request. A small patch that reads the battery is a good place to start. You don't need to figure out every setting first.
 
-Keep raw Bluetooth captures, Android bugreports, Bluetooth addresses, serial
-numbers, account data, credentials and signing keys off GitHub. Share only
-anonymized packet summaries and synthetic test vectors. Check the staged diff
-before committing even when a file name matches an ignore rule.
+## Adding a model
 
-For each proposed feature, record the request and a decoded response, then test
-startup with different settings already saved on the earbuds. Add encoding and
-decoding vectors and include malformed, truncated and unknown input. For a
-stream transport, test fragmentation and multiple frames in one read.
+Start with [DeviceProfile.kt](app/src/main/java/org/librebuds/DeviceProfile.kt) and the [protocol notes](docs/protocol.md). Two models can share a Bluetooth service and still expect different commands. Check the packet format before reusing a decoder.
 
-Keep frame decoding and model-specific capability mapping independent of
-Android Bluetooth I/O. Expose a setting only after its model-specific behavior
-is established. Use verified queries for initial readback. Verify writes using
-reported state where available. Firmware changes and factory reset are outside
-this project's scope.
+Keep the Android Bluetooth code separate from the code that reads and writes packets. The app uses `DeviceBackend` and `DeviceLink` to talk to either a real device or the simulator.
+
+For each control you add, check which settings the earbuds report on startup. Change one setting, then read it back if possible. An acknowledgement alone doesn't tell you whether the change stuck. Leave untested controls disabled. Firmware updates and factory resets are outside the scope of this project.
+
+## What to include in a pull request
+
+- The model, firmware, Android version and what you tested on the earbuds.
+- The Bluetooth service and packet format, with an example request and decoded reply. Point out anything you inferred from another app or model.
+- [Tests](docs/testing.md) for reading and writing packets, including incomplete, malformed and unknown input. For a byte stream, cover both a packet split across reads and several packets arriving together.
+
+Use made-up values in tests. Keep raw Bluetooth captures and Android bug reports private. Check your diff for names, addresses, serial numbers, account details, credentials and signing keys before pushing.

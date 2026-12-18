@@ -13,11 +13,11 @@ The v0.1.0-beta certificate SHA-256 fingerprint is `0fa6023c9833c0e0eff434a84403
 
 Publish the signed APK with a versioned filename and regenerate its checksum after renaming. Attach both files to a GitHub prerelease tagged at the tested commit. Verify the uploaded checksum and tag. Keep debug, simulation and unsigned builds out of release assets.
 
-## Before a stable release
+## Hardware checks
 
-- Verify Nearby devices approval, Bluetooth enablement and reconnection with an already paired EP10 Pro.
+- Start with Bluetooth off and a previously paired device. Check the permission prompts and automatic reconnection.
 - Dock and remove each side in turn. Check battery labels, timeouts, mode changes and gesture availability.
 - Check hardware preset readback and local EQ import/export on a phone.
 - Confirm that installing a signed update preserves local profiles.
 
-Record device and firmware details alongside [hardware evidence](protocol.md). Simulated results alone cannot verify Bluetooth behavior.
+Add the model, firmware and results to the [protocol notes](protocol.md).

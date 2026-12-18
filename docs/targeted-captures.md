@@ -1,33 +1,11 @@
-# One capture session for the remaining EP10 Pro questions
+# EP10 Pro capture guide
 
-1. Use the official Baseus app with both earbuds awake. Write down the
-   current ANC, EQ, spatial, Low Latency and LDAC settings so you can
-   restore them. Start Bluetooth HCI logging before opening the app.
-2. Keep a numbered list of actions and approximate times. Pause three
-   seconds after each change. After a change, leave that page and reopen
-   it to include any settings reads. Mark any control that is absent or
-   disabled. A single log with notes is enough.
+Pick the section that covers the feature you're working on. The [protocol notes](protocol.md) list the commands already tested. There's no need to repeat the factory EQ or battery tests for a gesture change.
 
-## Priority for new evidence
+Keep raw Bluetooth logs on your own machine. Share a summary with any personal information removed.
 
-1. Dynamic Sound needs named Normal, Bass Boost, and Dynamic Balance
-   transitions and a state report for each supported intensity. The current
-   capture identifies a three-level mode without proving its app label.
-2. Complete gesture editing needs the menu choices and verified writes
-   for each side and layout, including the ambient-sound submenu.
-   Existing readback and supported edits need no repeat capture.
-3. Earbud custom EQ needs a labeled eight-band write, real gain bounds
-   and steps, and an independent readback check. The local curve editor
-   and seven factory presets need no repeat capture.
-4. Audible Find Device needs timed and audible observations of stop,
-   leaving the screen, closing the app, and disconnection. The logged
-   acknowledgement alone cannot verify that a tone ended.
-5. LDAC compatibility needs targeted ANC and Dynamic Sound transitions
-   while enabled. Existing spatial and Low Latency commands need no
-   repeat capture unless they show a new failure on the test device.
-6. Device-side rename needs evidence that the name changes outside the
-   official app. Capture the reset confirmation wording only. A destructive
-   reset is a separate, optional decision for the first release.
+1. Wake both earbuds and start Bluetooth HCI logging before opening the manufacturer's app. Note the current ANC, EQ, spatial audio, low latency and LDAC settings so you can restore them.
+2. Write down the approximate time of each action. Wait three seconds between changes and reopen the page to capture any settings the app reads back. Note any missing or disabled controls.
 
 ## A. Gesture choices
 
@@ -106,8 +84,7 @@
     settings, then close and reopen the official app. Record which
     screen changed, and restore the original name.
 19. If you see Restore defaults, note its exact wording and what the
-    confirmation says will be erased. Cancel the dialog. Leave reset
-    execution for a separately approved test.
-20. Stop the capture. Share the local path and your numbered notes.
-    Keep the raw log outside the repository. Avoid including personal
-    names, addresses, or unrelated screenshots in the notes.
+    confirmation says will be erased. Cancel the dialog without resetting the earbuds.
+20. Stop logging and restore the original settings. Share only the relevant
+    actions and anonymized packet summaries. Leave out file paths, personal
+    names, device addresses and unrelated screenshots.
