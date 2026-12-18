@@ -59,6 +59,18 @@ Editing and exporting go up to ±12 dB. Imported curves and saved profiles are l
 - After reconnecting or putting one earbud back in the case, the app can show outdated settings or a command can time out. Wake both earbuds, then tap **Device → Refresh settings**.
 - LibreBuds uses the battery readings to guess when a bud is in the case. Sometimes it gets this wrong.
 
+## Beta stabilization
+
+The focus is the existing EP10 Pro support rather than adding more models. The current release is a beta; a stable release will depend on verification of the supported device and build.
+
+- [ ] Confirm that the Android APK workflow passes tests, lint and builds from a clean checkout.
+- [ ] Reproduce and investigate stale settings and command timeouts after reconnecting or docking either earbud.
+- [ ] Add simulator regression tests for any reproducible software-side fixes.
+- [ ] Check reconnection, battery updates, noise modes, gesture readback and EQ preset readback on real EP10 Pro hardware.
+- [ ] Verify a signed update preserves saved profiles and publish its checksum and known limitations.
+
+The simulator cannot establish physical-device compatibility on its own. See [testing](docs/testing.md) and [release checks](docs/release.md). The checklist is a suggested scope for a future stable release, not a release date or commitment to new features.
+
 ## Reporting a bug
 
 [Open an issue](https://github.com/Mugenn-max/Librebuds-/issues) and say which earbuds were out of the case and what you tried. Please include the report from **Device → Connection diagnostics → Copy report**. It leaves out Bluetooth addresses and nicknames. Nothing is sent automatically.
