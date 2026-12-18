@@ -1,14 +1,14 @@
 # LibreBuds
 
-An offline Android app for checking earbud batteries, switching noise modes and changing EQ presets.
+LibreBuds lets you check battery levels, switch noise modes and change EQ presets over Bluetooth.
 
-Needs Android 10 or later. No account, no internet permission.
+It runs offline on Android 10 or later. You don't need an account. The app never asks for location or internet access.
 
 [Download the beta APK](https://github.com/Mugenn-max/Librebuds-/releases/download/v0.1.0-beta/LibreBuds-0.1.0-beta.apk) · [Release notes](https://github.com/Mugenn-max/Librebuds-/releases/tag/v0.1.0-beta)
 
 | Home | Equalizer | One earbud in the case |
 | --- | --- | --- |
-| <img src="docs/screenshots/home.png" width="250" alt="Battery and noise controls"> | <img src="docs/screenshots/vocal.png" width="250" alt="Eight-band Vocal curve"> | <img src="docs/screenshots/docked.png" width="250" alt="Single-earbud battery display"> |
+| <a href="docs/screenshots/home.png"><img src="docs/screenshots/home.png" width="250" alt="Battery and noise controls"></a> | <a href="docs/screenshots/vocal.png"><img src="docs/screenshots/vocal.png" width="250" alt="Eight-band Vocal curve"></a> | <a href="docs/screenshots/docked.png"><img src="docs/screenshots/docked.png" width="250" alt="Single-earbud battery display"></a> |
 
 The screenshots use simulated readings.
 
@@ -18,7 +18,7 @@ I built LibreBuds for my own Baseus Bass EP10 Pro, running firmware V1.2.23.
 
 The BP1 Pro appears to share some of the same Bluetooth commands, but I haven't tested it. This build only recognizes EP10 Pro device names.
 
-I made this project with help from ChatGPT. It does what I originally wanted it to do, so I probably won't be adding much myself. If you'd like to improve it or add support for your own earbuds, [pull requests are welcome](CONTRIBUTING.md).
+It does what I wanted for my own pair, so I probably won't be adding much myself. If you'd like to improve it or add support for your own earbuds, [pull requests are welcome](CONTRIBUTING.md).
 
 ## Getting started
 
@@ -62,6 +62,10 @@ Editing and exporting go up to ±12 dB. Imported curves and saved profiles are l
 ## Reporting a bug
 
 [Open an issue](https://github.com/Mugenn-max/Librebuds-/issues) and say which earbuds were out of the case and what you tried. Please include the report from **Device → Connection diagnostics → Copy report**. It leaves out Bluetooth addresses and nicknames. Nothing is sent automatically.
+
+## About the project
+
+LibreBuds is an independent project with no affiliation to Baseus. I built it with help from ChatGPT. To figure out the Bluetooth commands, I looked at what the official app sent to my earbuds and compared it with [notes from other open-source projects](docs/protocol.md#reference-evidence-and-licensing).
 
 ## Development
 
