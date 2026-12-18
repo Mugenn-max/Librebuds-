@@ -1,14 +1,10 @@
 # LibreBuds
 
-LibreBuds is an Android app for checking earbud batteries, switching noise modes and changing EQ presets. It runs on Android 10 and up. You don't need an account, and the app doesn't ask for internet access.
+An offline Android app for checking earbud batteries, switching noise modes and changing EQ presets.
+
+Needs Android 10 or later. No account, no internet permission.
 
 [Download the beta APK](https://github.com/Mugenn-max/Librebuds-/releases/download/v0.1.0-beta/LibreBuds-0.1.0-beta.apk) · [Release notes](https://github.com/Mugenn-max/Librebuds-/releases/tag/v0.1.0-beta)
-
-## Will it work with my earbuds?
-
-I built LibreBuds for my **Baseus Bass EP10 Pro** (firmware V1.2.23). That's the one model the app supports so far.
-
-I probably won't add more models myself. If you'd like to add support for your own earbuds, [pull requests are welcome](CONTRIBUTING.md).
 
 | Home | Equalizer | One earbud in the case |
 | --- | --- | --- |
@@ -16,31 +12,56 @@ I probably won't add more models myself. If you'd like to add support for your o
 
 The screenshots use simulated readings.
 
+## Supported earbuds
+
+I built LibreBuds for my own Baseus Bass EP10 Pro, running firmware V1.2.23.
+
+The BP1 Pro appears to share some of the same Bluetooth commands, but I haven't tested it. This build only recognizes EP10 Pro device names.
+
+I made this project with help from ChatGPT. It does what I originally wanted it to do, so I probably won't be adding much myself. If you'd like to improve it or add support for your own earbuds, [pull requests are welcome](CONTRIBUTING.md).
+
 ## Getting started
 
-If you're switching from a debug build, export your EQ profiles before uninstalling it. Android won't install the signed beta over the debug build, and uninstalling clears your saved settings.
+1. Pair your earbuds in Android settings.
+2. Close the manufacturer's app.
+3. Open LibreBuds. Turn on Bluetooth if asked. On Android 12 or later, allow **Nearby devices**.
+4. If your earbuds don't show up on their own, pick them under **Device**.
 
-Pair your earbuds in Android settings and close the manufacturer's app. Open LibreBuds, turn on Bluetooth if prompted and allow Nearby devices on Android 12 or later. If LibreBuds doesn't pick up your earbuds automatically, select them under **Device**.
+**Upgrading from a debug build?** Export your EQ profiles first. Android won't install the signed beta over a debug build, and uninstalling erases your saved profiles.
 
-Swipe the earbuds on the home screen to see just the battery percentages. Tap Off, Transparency, Adaptive or ANC to change noise modes.
+## What you can do
 
-Open **Playback** for spatial audio, LDAC and low latency, or **Gestures** to change tap controls. Only some gestures are editable.
+- **Home** shows the battery level for each earbud and the case. Swipe the earbuds to see just the percentages. Tap Off, Transparency, Adaptive or ANC to change noise modes.
+- **Playback** lets you adjust spatial audio, LDAC and Low Latency Mode.
+- **Gestures** lets you change some tap controls.
+- **Equalizer** has seven factory presets and an editor for your own curves.
+- **Device** shows the firmware version and connection diagnostics. You can also rename your earbuds within LibreBuds.
 
-You can check the firmware version under **Device**. Firmware updates, factory resets and ringing a lost earbud aren't supported.
+LibreBuds can't update firmware, reset your earbuds or ring a lost earbud.
 
 ## How the equalizer works
 
-The seven factory presets change the sound on the earbuds. Bass boost selects the Deep Bass preset.
+LibreBuds doesn't process audio itself.
 
-Vocal and custom curves stay on your phone. LibreBuds doesn't process audio, so to hear those adjustments, export the curve and load it in Wavelet. If you started from a factory preset, leave that preset active on the earbuds.
+| EQ option | Where it's stored | Does it change the sound? |
+| --- | --- | --- |
+| Factory presets (Baseus Classic, Deep Bass, Hi-Fi Live, Jazz, Classical, Treble Boost, Acoustic) | Earbuds | Yes |
+| Vocal and custom curves | Phone | Only when applied in an audio app |
 
-You can [import curves](docs/protocol.md#eq-and-spatial-audio) from Wavelet (GraphicEQ text) or EasyEffects (output EQ JSON). Editing and exporting support ±12 dB. Imports and saved profiles are limited to ±6 dB.
+To hear a custom curve, export it and load it in Wavelet. If you started from a factory preset, leave that preset selected on the earbuds.
+
+You can import Wavelet GraphicEQ text or EasyEffects output EQ JSON. LibreBuds [converts the curve to eight bands](docs/protocol.md#eq-and-spatial-audio). For stereo EQ it uses the left channel. Filter shapes, Q, preamp and other effects don't carry over.
+
+Editing and exporting go up to ±12 dB. Imported curves and saved profiles are limited to ±6 dB.
 
 ## Known issues
 
-Reconnecting or putting one earbud back in the case can leave the controls out of sync. If a command times out, wake both earbuds and tap **Device → Refresh settings**. "In case" is a guess based on the battery readings.
+- After reconnecting or putting one earbud back in the case, the app can show outdated settings or a command can time out. Wake both earbuds, then tap **Device → Refresh settings**.
+- LibreBuds uses the battery readings to guess when a bud is in the case. Sometimes it gets this wrong.
 
-If you [report a bug](https://github.com/Mugenn-max/Librebuds-/issues), mention which earbuds were out of the case and what you tried. You can copy a short report from **Device → Connection diagnostics → Copy report**. It leaves out Bluetooth addresses and nicknames. Nothing gets sent automatically.
+## Reporting a bug
+
+[Open an issue](https://github.com/Mugenn-max/Librebuds-/issues) and say which earbuds were out of the case and what you tried. Please include the report from **Device → Connection diagnostics → Copy report**. It leaves out Bluetooth addresses and nicknames. Nothing is sent automatically.
 
 ## Development
 
@@ -52,4 +73,6 @@ gradle testDebugUnitTest testSimulationUnitTest lintDebug lintSimulation assembl
 
 [Testing](docs/testing.md) · [Bluetooth protocol](docs/protocol.md) · [Contributing](CONTRIBUTING.md) · [Signing a release](docs/release.md)
 
-LibreBuds is licensed under [MIT](LICENSE). The Doto font uses the [SIL Open Font License](app/src/main/assets/licenses/Doto-OFL.txt).
+## License
+
+[MIT](LICENSE). The Doto font is under the [SIL Open Font License](app/src/main/assets/licenses/Doto-OFL.txt).
